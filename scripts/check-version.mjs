@@ -101,7 +101,7 @@ said.push(`public surface  ${surface.length} files scanned`);
 for (const s of stale) problems.push(`${s}, manifest says ${version}`);
 
 if (!process.argv.includes("--offline")) {
-  const url = `https://registry.npmjs.org/${name.replace("/", "%2F")}`;
+  const url = `https://registry.npmjs.org/${name.replaceAll("/", "%2F")}`;
   let published = [];
   let latest = null;
   try {
