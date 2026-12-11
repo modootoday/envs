@@ -589,7 +589,7 @@ describe("the site a crawler and a reader get", () => {
       // opening tag to the scan below. Removed rather than tolerated, so the
       // checker keeps refusing real unclosed tags around them.
       const html = read(file).replace(
-        /<script\b[^>]*>[\s\S]*?<\/script>/g,
+        /<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi,
         "<script></script>",
       );
       const stack: string[] = [];
@@ -652,7 +652,7 @@ describe("the site a crawler and a reader get", () => {
     // Measured 20260907: content-security-policy on https://envs.build.
     const inline: string[] = [];
     for (const file of pages) {
-      for (const match of read(file).matchAll(/<script([^>]*)>/g)) {
+      for (const match of read(file).matchAll(/<script([^>]*)>/gi)) {
         const attrs = match[1] ?? "";
         if (attrs.includes("src=")) continue;
         if (attrs.includes('type="application/ld+json"')) continue;
