@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   addWrap,
+  ALPHABET,
   createKeyring,
   DEK_BYTES,
   formatRecoveryCode,
@@ -30,6 +31,22 @@ function ring(codes: number, fixedCodes?: readonly string[]) {
     ...(fixedCodes ? { newCode: () => fixedCodes[i++]! } : {}),
   });
 }
+
+describe("the recovery code alphabet", () => {
+  it("is 32 unique characters", () => {
+    expect(ALPHABET).toHaveLength(32);
+    expect(new Set(ALPHABET).size).toBe(32);
+  });
+
+  it("is the only source of generated code characters", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i += 1) {
+      for (const ch of generateRecoveryCode().replace(/-/g, "")) seen.add(ch);
+    }
+    for (const ch of seen) expect(ALPHABET).toContain(ch);
+    expect(seen.size).toBe(32);
+  });
+});
 
 describe("what init produces", () => {
   it("mints one wrap for the KEK and one per recovery code", () => {
