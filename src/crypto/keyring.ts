@@ -18,8 +18,13 @@ const SALT_BYTES = 16;
 const CODE_BITS = 130; // 26 Crockford characters, five groups of five plus one
 
 /** Crockford base32: no I, L, O or U, so a transcribed code cannot be misread. */
-const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const ALPHABET ="0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const GROUP = 5;
+
+// The mask in generateRecoveryCode is uniform only for a 32-symbol alphabet.
+if (ALPHABET.length !== 32) {
+  throw new Error("recovery alphabet must have exactly 32 characters");
+}
 
 export type WrapMethod = "kek" | "recovery";
 
@@ -91,9 +96,9 @@ export function generateRecoveryCode(): string {
   const source = randomBytes(chars);
   let out = "";
   for (let i = 0; i < chars; i += 1) {
-    // No rejection sampling needed: 32 divides 256 exactly, so a byte modulo
-    // the alphabet length is uniform.
-    out += ALPHABET[source[i]! % ALPHABET.length];
+    // No rejection sampling needed: the low five bits of a byte are uniform
+    // over a 32-character alphabet.
+    out += ALPHABET[source[i]! & 0x1f];
   }
   return formatRecoveryCode(out);
 }
