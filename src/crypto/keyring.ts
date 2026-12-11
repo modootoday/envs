@@ -18,7 +18,7 @@ const SALT_BYTES = 16;
 const CODE_BITS = 130; // 26 Crockford characters, five groups of five plus one
 
 /** Crockford base32: no I, L, O or U, so a transcribed code cannot be misread. */
-export const ALPHABET ="0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const GROUP = 5;
 
 // The mask in generateRecoveryCode is uniform only for a 32-symbol alphabet.
