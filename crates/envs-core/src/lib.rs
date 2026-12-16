@@ -1,6 +1,9 @@
 //! Domain types of the envs catalog: secrets, versions, recipients and access sets.
 //! This crate performs no I/O.
 
+pub mod cbor;
+pub mod op;
+
 /// Version of the envs engine, shared by every binary built from this workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
