@@ -13,3 +13,6 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 - Release dry run (`release` workflow, manual): binaries for Linux x64/arm64, macOS arm64/x64
   and Windows x64 with build provenance, SHA-256 sums, and the npm installer plus per-platform
   packages packed but not published.
+- Catalog format version 5 specification (`docs/format/catalog-v5.md`): a signed, hash-chained
+  operation log with sealed blobs, and the version 4 import rules. Version 4 known-answer
+  vectors made by envs 0.6.0 (`vectors/v4`) and their generator (`tools/vectors/v4`).
