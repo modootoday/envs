@@ -1,0 +1,10 @@
+[spec]
+schema = 1
+
+[owners]
+root = "envs"
+
+# This public repository holds code only. Design records about it are kept by its maintainers,
+# not published here, so no spec directory may appear.
+[forbid]
+paths = [".spec", "**/.spec", "docs/adr", "**/decisions"]
