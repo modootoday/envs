@@ -3,6 +3,7 @@
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use crate::{CryptoError, Key32};
 
@@ -23,11 +24,11 @@ pub fn hkdf32(ikm: &[u8], info: &[u8]) -> Key32 {
 /// Never: 32 bytes is always a valid HKDF-SHA256 output length.
 #[must_use]
 pub fn hkdf32_salted(salt: Option<&[u8]>, ikm: &[u8], info: &[u8]) -> Key32 {
-    let mut out = [0u8; 32];
+    let mut out = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha256>::new(salt, ikm)
-        .expand(info, &mut out)
+        .expand(info, out.as_mut_slice())
         .expect("32 bytes is a valid HKDF-SHA256 length");
-    Key32::from_bytes(out)
+    Key32::from_bytes(*out)
 }
 
 /// # Panics
@@ -78,34 +79,60 @@ pub fn argon2id(input: &[u8], salt: &[u8], cost: Argon2Cost) -> Result<Key32, Cr
     }
     let params = argon2::Params::new(cost.m_kib, cost.t, cost.p, Some(32))
         .map_err(|_| CryptoError::Params("Argon2id parameters"))?;
-    let hasher = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-    let mut out = [0u8; 32];
-    hasher
-        .hash_password_into(input, salt, &mut out)
-        .map_err(|_| CryptoError::Params("Argon2id failed"))?;
-    Ok(Key32::from_bytes(out))
+    argon2id_with(input, salt, params, &[])
 }
 
-/// scrypt for reading v4 recovery wraps only; N above 2^20, r above 16 or p above 4 is refused.
+/// Argon2id version 0x13 with a 32-byte output; the secret is empty outside known-answer tests.
+fn argon2id_with(
+    input: &[u8],
+    salt: &[u8],
+    params: argon2::Params,
+    secret: &[u8],
+) -> Result<Key32, CryptoError> {
+    let hasher = argon2::Argon2::new_with_secret(
+        secret,
+        argon2::Algorithm::Argon2id,
+        argon2::Version::V0x13,
+        params,
+    )
+    .map_err(|_| CryptoError::Params("Argon2id secret"))?;
+    let mut out = Zeroizing::new([0u8; 32]);
+    hasher
+        .hash_password_into(input, salt, out.as_mut_slice())
+        .map_err(|_| CryptoError::Params("Argon2id failed"))?;
+    Ok(Key32::from_bytes(*out))
+}
+
+/// The only scrypt cost envs 0.x wrote: N = 2^15, r = 8, p = 1.
+pub const V4_SCRYPT: (u64, u32, u32) = (1 << 15, 8, 1);
+
+/// scrypt for reading v4 recovery wraps; any cost other than the one 0.x wrote is refused.
 ///
 /// # Errors
-/// When the parameters are refused.
+/// When the cost is not `V4_SCRYPT`.
 pub fn scrypt_v4(input: &[u8], salt: &[u8], n: u64, r: u32, p: u32) -> Result<Key32, CryptoError> {
-    if !n.is_power_of_two() || !(2..=1 << 20).contains(&n) || r == 0 || r > 16 || p == 0 || p > 4 {
-        return Err(CryptoError::Params("scrypt cost out of bounds"));
+    if (n, r, p) != V4_SCRYPT {
+        return Err(CryptoError::Params(
+            "version 4 wrote only scrypt N 2^15, r 8, p 1",
+        ));
     }
-    let log_n = u8::try_from(n.trailing_zeros()).map_err(|_| CryptoError::Params("scrypt N"))?;
+    scrypt_with(input, salt, 15, r, p)
+}
+
+fn scrypt_with(input: &[u8], salt: &[u8], log_n: u8, r: u32, p: u32) -> Result<Key32, CryptoError> {
     let params =
         scrypt::Params::new(log_n, r, p).map_err(|_| CryptoError::Params("scrypt parameters"))?;
-    let mut out = [0u8; 32];
-    scrypt::scrypt(input, salt, &params, &mut out)
+    let mut out = Zeroizing::new([0u8; 32]);
+    scrypt::scrypt(input, salt, &params, out.as_mut_slice())
         .map_err(|_| CryptoError::Params("scrypt output"))?;
-    Ok(Key32::from_bytes(out))
+    Ok(Key32::from_bytes(*out))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Argon2Cost, hkdf32_salted, hmac_sha256, scrypt_v4, sha256};
+    use super::{
+        Argon2Cost, argon2id_with, hkdf32_salted, hmac_sha256, scrypt_v4, scrypt_with, sha256,
+    };
 
     use crate::hex::lower as hex;
 
@@ -179,17 +206,48 @@ mod tests {
     }
 
     #[test]
-    fn scrypt_bounds() {
-        assert!(scrypt_v4(b"x", b"s", 1 << 21, 8, 1).is_err());
-        assert!(scrypt_v4(b"x", b"s", 1000, 8, 1).is_err());
-        assert!(scrypt_v4(b"x", b"s", 1 << 4, 17, 1).is_err());
+    fn scrypt_v4_takes_only_the_cost_0x_wrote() {
+        assert!(scrypt_v4(b"x", b"s", 1 << 20, 16, 4).is_err());
+        assert!(scrypt_v4(b"x", b"s", 1 << 14, 8, 1).is_err());
+        assert!(scrypt_v4(b"x", b"s", 1 << 15, 8, 2).is_err());
+        // Python hashlib.scrypt with the same input, salt and cost.
+        let key = scrypt_v4(
+            b"ABCDEFGHJKMNPQRSTVWXYZ0123",
+            b"envs-v4-kat-salt",
+            1 << 15,
+            8,
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            hex(key.expose()),
+            "9c4cd918aebea635264c60b5b81b7156336cdd17572a45ed83fc1212555f47f5"
+        );
     }
 
     #[test]
-    fn scrypt_rfc7914_case_2() {
-        let key = scrypt_v4(b"password", b"NaCl", 1024, 8, 16).err();
-        assert!(key.is_some(), "p = 16 is above the v4 bound");
-        let ok = scrypt_v4(b"password", b"NaCl", 1024, 8, 4).unwrap();
-        assert_eq!(ok.expose().len(), 32);
+    fn scrypt_rfc7914_case_3() {
+        let key = scrypt_with(b"pleaseletmein", b"SodiumChloride", 14, 8, 1).unwrap();
+        assert_eq!(
+            hex(key.expose()),
+            "7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2"
+        );
+    }
+
+    #[test]
+    fn argon2id_rfc9106_section_5_3() {
+        let params = argon2::ParamsBuilder::new()
+            .m_cost(32)
+            .t_cost(3)
+            .p_cost(4)
+            .output_len(32)
+            .data(argon2::AssociatedData::new(&[0x04; 12]).unwrap())
+            .build()
+            .unwrap();
+        let tag = argon2id_with(&[0x01; 32], &[0x02; 16], params, &[0x03; 8]).unwrap();
+        assert_eq!(
+            hex(tag.expose()),
+            "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
+        );
     }
 }

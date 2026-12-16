@@ -4,6 +4,8 @@
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
+use zeroize::Zeroizing;
+
 use crate::{CryptoError, Key32, random};
 
 pub const MAGIC: &[u8; 4] = b"ENVC";
@@ -68,11 +70,11 @@ pub fn seal(
     seal_with_nonce(key, key_epoch, &nonce, plaintext, context)
 }
 
-/// Seals with a caller-chosen nonce. Only tests and vector generation call this.
+/// Seals with a caller-chosen nonce. Crate-private, so no caller outside can reuse a nonce.
 ///
 /// # Errors
 /// When the AEAD refuses the input, which happens only for absurd lengths.
-pub fn seal_with_nonce(
+pub(crate) fn seal_with_nonce(
     key: &Key32,
     key_epoch: u32,
     nonce: &[u8; NONCE_V5],
@@ -103,18 +105,18 @@ pub fn seal_with_nonce(
 /// Opens a format 2 envelope. Any other format or nonce length is refused.
 ///
 /// # Errors
-/// `Format` for a malformed envelope, `Auth` for every authentication failure.
-pub fn open(key: &Key32, blob: &[u8], context: &[u8]) -> Result<(u32, Vec<u8>), CryptoError> {
-    let parsed = parse(blob)?;
-    if parsed.format != FORMAT_V5 {
-        return Err(CryptoError::Format("not a format 2 envelope"));
+/// `Auth` for every failure, malformed or not authentic: section 3 makes it one error.
+pub fn open(
+    key: &Key32,
+    blob: &[u8],
+    context: &[u8],
+) -> Result<(u32, Zeroizing<Vec<u8>>), CryptoError> {
+    let parsed = parse(blob).map_err(|_| CryptoError::Auth)?;
+    if parsed.format != FORMAT_V5 || parsed.nonce.len() != NONCE_V5 {
+        return Err(CryptoError::Auth);
     }
-    if parsed.nonce.len() != NONCE_V5 {
-        return Err(CryptoError::Format("format 2 needs a 24-byte nonce"));
-    }
-    let cipher = XChaCha20Poly1305::new_from_slice(key.expose())
-        .map_err(|_| CryptoError::Format("key length"))?;
-    let nonce = XNonce::try_from(parsed.nonce).map_err(|_| CryptoError::Format("nonce length"))?;
+    let cipher = XChaCha20Poly1305::new_from_slice(key.expose()).map_err(|_| CryptoError::Auth)?;
+    let nonce = XNonce::try_from(parsed.nonce).map_err(|_| CryptoError::Auth)?;
     let plain = cipher
         .decrypt(
             &nonce,
@@ -124,13 +126,14 @@ pub fn open(key: &Key32, blob: &[u8], context: &[u8]) -> Result<(u32, Vec<u8>), 
             },
         )
         .map_err(|_| CryptoError::Auth)?;
-    Ok((parsed.key_epoch, plain))
+    Ok((parsed.key_epoch, Zeroizing::new(plain)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{open, seal, seal_with_nonce};
     use crate::{CryptoError, Key32};
+    use zeroize::Zeroizing;
 
     fn key(byte: u8) -> Key32 {
         Key32::from_bytes([byte; 32])
@@ -141,7 +144,7 @@ mod tests {
         let blob = seal(&key(1), 7, b"value", b"ctx").unwrap();
         assert_eq!(
             open(&key(1), &blob, b"ctx").unwrap(),
-            (7, b"value".to_vec())
+            (7, Zeroizing::new(b"value".to_vec()))
         );
     }
 
@@ -163,14 +166,8 @@ mod tests {
     fn format_one_and_short_nonce_are_refused() {
         let mut blob = seal_with_nonce(&key(1), 0, &[9; 24], b"v", b"c").unwrap();
         blob[4] = 1;
-        assert!(matches!(
-            open(&key(1), &blob, b"c"),
-            Err(CryptoError::Format(_))
-        ));
-        assert!(matches!(
-            open(&key(1), b"ENVC", b"c"),
-            Err(CryptoError::Format(_))
-        ));
+        assert_eq!(open(&key(1), &blob, b"c"), Err(CryptoError::Auth));
+        assert_eq!(open(&key(1), b"ENVC", b"c"), Err(CryptoError::Auth));
     }
 
     #[test]

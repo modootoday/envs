@@ -5,7 +5,9 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use zeroize::Zeroizing;
 
-use crate::kdf::{hkdf32_salted, hmac_sha256, scrypt_v4};
+use subtle::ConstantTimeEq;
+
+use crate::kdf::{V4_SCRYPT, hkdf32_salted, hmac_sha256, scrypt_v4};
 use crate::{CryptoError, Key32, envelope};
 
 const IV_LEN: usize = 12;
@@ -14,7 +16,7 @@ const IV_LEN: usize = 12;
 ///
 /// # Errors
 /// `Format` for a malformed envelope, `Auth` for every authentication failure.
-pub fn open(key: &Key32, blob: &[u8], context: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub fn open(key: &Key32, blob: &[u8], context: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let parsed = envelope::parse(blob)?;
     if parsed.format != envelope::FORMAT_V4 {
         return Err(CryptoError::Format("not a format 1 envelope"));
@@ -36,6 +38,7 @@ pub fn open(key: &Key32, blob: &[u8], context: &[u8]) -> Result<Vec<u8>, CryptoE
                 aad: &aad,
             },
         )
+        .map(Zeroizing::new)
         .map_err(|_| CryptoError::Auth)
 }
 
@@ -55,9 +58,6 @@ impl std::fmt::Debug for Unlock<'_> {
         }
     }
 }
-
-/// The only scrypt cost envs 0.x wrote.
-const V4_SCRYPT: (u64, u32, u32) = (1 << 15, 8, 1);
 
 /// An untrusted file may list many wraps; only this many unretired ones are tried.
 const MAX_WRAPS_TRIED: usize = 16;
@@ -105,7 +105,8 @@ fn normalise_v4(code: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
 /// first that opens.
 ///
 /// # Errors
-/// `Params` for scrypt costs out of bounds, `Auth` when no wrap opens.
+/// `Auth` when no wrap opens. A wrap with another scrypt cost, a malformed envelope or a
+/// plaintext that is not 32 bytes is skipped, and still counts toward the 16 tried.
 pub fn unlock_dek(wraps: &[Wrap<'_>], unlock: &Unlock<'_>) -> Result<Key32, CryptoError> {
     let (method, secret) = match unlock {
         Unlock::Kek(kek) => ("kek", Zeroizing::new(kek.expose().to_vec())),
@@ -115,23 +116,16 @@ pub fn unlock_dek(wraps: &[Wrap<'_>], unlock: &Unlock<'_>) -> Result<Key32, Cryp
     for wrap in live.take(MAX_WRAPS_TRIED) {
         let key = if method == "kek" {
             hkdf32_salted(Some(wrap.salt), &secret, b"envs:dek-wrap:v1")
-        } else {
-            if (wrap.n, wrap.r, wrap.p) != V4_SCRYPT {
-                return Err(CryptoError::Params(
-                    "version 4 wrote only scrypt N 2^15, r 8, p 1",
-                ));
-            }
+        } else if (wrap.n, wrap.r, wrap.p) == V4_SCRYPT {
             scrypt_v4(&secret, wrap.salt, wrap.n, wrap.r, wrap.p)?
+        } else {
+            continue;
         };
         let context = format!("envs:dek-wrap:v1:{}:{}", wrap.method, wrap.wrap_id);
-        match open(&key, wrap.envelope, context.as_bytes()) {
-            Ok(plain) => {
-                let plain = Zeroizing::new(plain);
-                return Key32::from_slice(&plain)
-                    .map_err(|_| CryptoError::Format("a data key is 32 bytes"));
-            }
-            Err(CryptoError::Auth) => {}
-            Err(other) => return Err(other),
+        if let Ok(plain) = open(&key, wrap.envelope, context.as_bytes())
+            && let Ok(dek) = Key32::from_slice(&plain)
+        {
+            return Ok(dek);
         }
     }
     Err(CryptoError::Auth)
@@ -160,29 +154,23 @@ pub fn open_item(
     key_hash: &[u8; 32],
     revision_id: &str,
     blob: &[u8],
-) -> Result<(String, Zeroizing<Vec<u8>>), CryptoError> {
-    let plain = Zeroizing::new(open(
-        dek,
-        blob,
-        &item_context(source_id, key_hash, revision_id),
-    )?);
+) -> Result<(Zeroizing<String>, Zeroizing<Vec<u8>>), CryptoError> {
+    let plain = open(dek, blob, &item_context(source_id, key_hash, revision_id))?;
     let split = plain
         .iter()
         .position(|&b| b == b'=')
         .ok_or(CryptoError::Format("an item is NAME=value"))?;
-    let name = std::str::from_utf8(&plain[..split])
-        .map_err(|_| CryptoError::Format("an item name is UTF-8"))?
-        .to_owned();
-    if !subtle_eq(&name_mac(dek, &name), key_hash) {
+    let name = Zeroizing::new(
+        std::str::from_utf8(&plain[..split])
+            .map_err(|_| CryptoError::Format("an item name is UTF-8"))?
+            .to_owned(),
+    );
+    if !bool::from(name_mac(dek, &name).ct_eq(key_hash)) {
         return Err(CryptoError::Format(
             "the item name does not match its key hash",
         ));
     }
     Ok((name, Zeroizing::new(plain[split + 1..].to_vec())))
-}
-
-fn subtle_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[cfg(test)]

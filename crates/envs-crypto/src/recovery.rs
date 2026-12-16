@@ -1,5 +1,6 @@
 //! Recovery codes and passphrases, and the root wraps they open (catalog-v5 section 7.2).
 
+use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
@@ -69,18 +70,35 @@ pub fn normalise(code: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     Ok(out)
 }
 
-/// NFC form of a passphrase. Writers refuse fewer than 16 characters.
+/// The PWKDF input for a passphrase a reader is given: its NFC form, nothing refused.
+#[must_use]
+pub fn passphrase_input(passphrase: &str) -> Zeroizing<Vec<u8>> {
+    let nfc: Zeroizing<String> = Zeroizing::new(passphrase.nfc().collect());
+    Zeroizing::new(nfc.as_bytes().to_vec())
+}
+
+/// The PWKDF input for a new passphrase. Writers refuse unassigned code points, whose NFC may
+/// change in a later Unicode version, and passphrases shorter than 16 characters.
 ///
 /// # Errors
-/// When the passphrase is too short.
-pub fn passphrase_input(passphrase: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    let nfc: Zeroizing<String> = Zeroizing::new(passphrase.nfc().collect());
-    if nfc.chars().count() < MIN_PASSPHRASE_CHARS {
+/// When the passphrase has an unassigned code point or is too short.
+pub fn passphrase_for_writer(passphrase: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    if passphrase
+        .chars()
+        .any(|ch| get_general_category(ch) == GeneralCategory::Unassigned)
+    {
+        return Err(CryptoError::Input(
+            "a passphrase may not hold unassigned code points",
+        ));
+    }
+    let input = passphrase_input(passphrase);
+    let chars = std::str::from_utf8(&input).map_or(0, |s| s.chars().count());
+    if chars < MIN_PASSPHRASE_CHARS {
         return Err(CryptoError::Input(
             "a passphrase needs at least 16 characters",
         ));
     }
-    Ok(Zeroizing::new(nfc.as_bytes().to_vec()))
+    Ok(input)
 }
 
 /// The method of a password-derived root wrap.
@@ -151,7 +169,6 @@ pub fn open(
 ) -> Result<Key32, CryptoError> {
     let wrap_key = argon2id(input, salt, cost)?;
     let (epoch, plain) = envelope::open(&wrap_key, wrapped, context)?;
-    let plain = Zeroizing::new(plain);
     if epoch != 0 {
         return Err(CryptoError::Auth);
     }
@@ -160,7 +177,12 @@ pub fn open(
 
 #[cfg(test)]
 mod tests {
-    use super::{ALPHABET, code_from_bytes, normalise, passphrase_input};
+    use super::{
+        ALPHABET, Method, code_from_bytes, normalise, open, passphrase_for_writer,
+        passphrase_input, seal, wrap_context,
+    };
+    use crate::kdf::{Argon2Cost, argon2id};
+    use crate::{CryptoError, Key32, envelope};
 
     #[test]
     fn code_layout_and_alphabet() {
@@ -189,10 +211,48 @@ mod tests {
     }
 
     #[test]
-    fn passphrase_is_nfc_and_long_enough() {
-        assert!(passphrase_input("short").is_err());
-        let composed = passphrase_input("caf\u{00E9} caf\u{00E9} caf\u{00E9} x").unwrap();
-        let decomposed = passphrase_input("cafe\u{0301} cafe\u{0301} cafe\u{0301} x").unwrap();
+    fn passphrase_is_nfc_and_writers_check_it() {
+        assert!(passphrase_for_writer("short").is_err());
+        assert_eq!(passphrase_input("short").as_slice(), b"short");
+        let composed = passphrase_for_writer("caf\u{00E9} caf\u{00E9} caf\u{00E9} x").unwrap();
+        let decomposed = passphrase_input("cafe\u{0301} cafe\u{0301} cafe\u{0301} x");
         assert_eq!(composed.as_slice(), decomposed.as_slice());
+        assert!(passphrase_for_writer("sixteen chars ok \u{0378}").is_err());
+    }
+
+    #[test]
+    fn password_wraps_round_trip_and_bind_their_context() {
+        let salt = [5u8; 16];
+        let key = Key32::from_bytes([9; 32]);
+        let cost = Argon2Cost::WRITE;
+        let ctx = wrap_context(&[1; 16], &[0; 20], &[2; 16], Method::Recovery, &salt, cost);
+        let other = wrap_context(
+            &[1; 16],
+            &[0; 20],
+            &[2; 16],
+            Method::Passphrase,
+            &salt,
+            cost,
+        );
+        assert_ne!(ctx, other);
+        let input = normalise("0123456789ABCDEFGHJKMNPQRS").unwrap();
+        let wrapped = seal(&input, &salt, cost, &key, &ctx).unwrap();
+        assert_eq!(wrapped.len(), 82);
+        let opened = open(&input, &salt, cost, &wrapped, &ctx).unwrap();
+        assert_eq!(opened.expose(), key.expose());
+        assert_eq!(
+            open(&input, &salt, cost, &wrapped, &other).err(),
+            Some(CryptoError::Auth)
+        );
+        assert_eq!(
+            open(&input, &[6; 16], cost, &wrapped, &ctx).err(),
+            Some(CryptoError::Auth)
+        );
+        let wrap_key = argon2id(&input, &salt, cost).unwrap();
+        let epoch_one = envelope::seal(&wrap_key, 1, key.expose(), &ctx).unwrap();
+        assert_eq!(
+            open(&input, &salt, cost, &epoch_one, &ctx).err(),
+            Some(CryptoError::Auth)
+        );
     }
 }

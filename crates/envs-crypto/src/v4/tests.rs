@@ -38,7 +38,7 @@ fn envelopes_open_to_the_recorded_plaintext() {
             &unhex(str_of(v, "context")),
         )
         .unwrap();
-        assert_eq!(plain, unhex(str_of(v, "plaintext")));
+        assert_eq!(plain.as_slice(), unhex(str_of(v, "plaintext")).as_slice());
         let other = open(
             &key(str_of(v, "kek")),
             &unhex(str_of(v, "blob")),
@@ -117,10 +117,16 @@ fn wraps_open_with_the_kek_and_the_recovery_code() {
         Some(CryptoError::Auth)
     );
     let costly: Vec<Wrap<'_>> = wraps.iter().map(|w| Wrap { n: 1 << 16, ..*w }).collect();
-    assert!(matches!(
-        unlock_dek(&costly, &Unlock::Recovery(&code)),
-        Err(CryptoError::Params(_))
-    ));
+    assert_eq!(
+        unlock_dek(&costly, &Unlock::Recovery(&code)).err(),
+        Some(CryptoError::Auth)
+    );
+    let mut skipped = vec![Wrap {
+        n: 1 << 16,
+        ..*wraps.iter().find(|w| w.method == "recovery").unwrap()
+    }];
+    skipped.extend(wraps.iter().copied());
+    assert!(unlock_dek(&skipped, &Unlock::Recovery(&code)).is_ok());
     let recovery = wraps.iter().find(|w| w.method == "recovery").unwrap();
     let decoy = Wrap {
         method: "kek",
@@ -153,7 +159,7 @@ fn items_open_split_and_match_their_key_hash() {
             &unhex(str_of(item, "blob")),
         )
         .unwrap();
-        assert_eq!(name, str_of(item, "name"));
+        assert_eq!(name.as_str(), str_of(item, "name"));
         assert_eq!(value.as_slice(), unhex(str_of(item, "value")).as_slice());
     }
 }

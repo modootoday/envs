@@ -111,6 +111,48 @@ pub fn check_ed25519_public(ed25519_public: &[u8; 32]) -> Result<(), CryptoError
     Ok(())
 }
 
+/// The X25519 points of small order, as canonical little-endian u-coordinates.
+const X25519_SMALL_ORDER: [[u8; 32]; 5] = [
+    [0; 32],
+    [
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0,
+    ],
+    [
+        0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f, 0xc4,
+        0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16, 0x5f, 0x49,
+        0xb8, 0x00,
+    ],
+    [
+        0x5f, 0x9c, 0x95, 0xbc, 0xa3, 0x50, 0x8c, 0x24, 0xb1, 0xd0, 0xb1, 0x55, 0x9c, 0x83, 0xef,
+        0x5b, 0x04, 0x44, 0x5c, 0xc4, 0x58, 0x1c, 0x8e, 0x86, 0xd8, 0x22, 0x4e, 0xdd, 0xd0, 0x9f,
+        0x11, 0x57,
+    ],
+    [
+        0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0x7f,
+    ],
+];
+
+/// Accepts an X25519 public key only with bit 255 clear, `u` below `2^255 - 19`, and not of
+/// small order, so equal keys always have equal bytes.
+///
+/// # Errors
+/// `Auth` for every refused key.
+pub fn check_x25519_public(x25519_public: &[u8; 32]) -> Result<(), CryptoError> {
+    if x25519_public[31] & 0x80 != 0 {
+        return Err(CryptoError::Auth);
+    }
+    let at_least_p = x25519_public[31] == 0x7f
+        && x25519_public[1..31].iter().all(|&b| b == 0xff)
+        && x25519_public[0] >= 0xed;
+    if at_least_p || X25519_SMALL_ORDER.contains(x25519_public) {
+        return Err(CryptoError::Auth);
+    }
+    Ok(())
+}
+
 /// Strict Ed25519 verification: rejects non-canonical `S`, non-canonical or small-order `R`
 /// and `A`.
 ///
@@ -130,7 +172,10 @@ pub fn verify(
 
 #[cfg(test)]
 mod tests {
-    use super::{Identity, base32, check_ed25519_public, fingerprint, verify};
+    use super::{
+        Identity, X25519_SMALL_ORDER, base32, check_ed25519_public, check_x25519_public,
+        fingerprint, verify,
+    };
     use crate::{CryptoError, Key32};
 
     #[test]
@@ -161,10 +206,30 @@ mod tests {
             verify(&id.ed25519_public(), b"other", &sig),
             Err(CryptoError::Auth)
         );
-        let mut bad = sig;
-        bad[63] |= 0xF0;
+        // S + L satisfies the equation, so only the canonical-S check can refuse it.
+        let l: [u8; 32] = [
+            0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9,
+            0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+        ];
+        let mut high_s = sig;
+        let mut carry = 0u16;
+        for (i, l) in l.iter().enumerate() {
+            let sum = u16::from(high_s[32 + i]) + u16::from(*l) + carry;
+            high_s[32 + i] = u8::try_from(sum & 0xff).unwrap();
+            carry = sum >> 8;
+        }
+        assert_eq!(carry, 0);
         assert_eq!(
-            verify(&id.ed25519_public(), b"entry", &bad),
+            verify(&id.ed25519_public(), b"entry", &high_s),
+            Err(CryptoError::Auth)
+        );
+        // R encoded as y = p + 1, a non-canonical form of the identity point.
+        let mut odd_r = sig;
+        odd_r[0] = 0xee;
+        odd_r[1..31].fill(0xff);
+        odd_r[31] = 0x7f;
+        assert_eq!(
+            verify(&id.ed25519_public(), b"entry", &odd_r),
             Err(CryptoError::Auth)
         );
     }
@@ -187,12 +252,29 @@ mod tests {
     }
 
     #[test]
-    fn small_order_public_key_is_refused() {
-        let mut identity_point = [0u8; 32];
-        identity_point[0] = 1;
-        assert_eq!(
-            verify(&identity_point, b"m", &[0; 64]),
-            Err(CryptoError::Auth)
-        );
+    fn small_order_public_keys_are_refused() {
+        use curve25519_dalek::constants::EIGHT_TORSION;
+        for point in EIGHT_TORSION {
+            let bytes = point.compress().to_bytes();
+            assert_eq!(check_ed25519_public(&bytes), Err(CryptoError::Auth));
+        }
+    }
+
+    #[test]
+    fn x25519_keys_must_be_canonical_and_not_small_order() {
+        let id = Identity::from_secrets(Key32::from_bytes([3; 32]), &Key32::from_bytes([4; 32]))
+            .unwrap();
+        let good = id.x25519_public();
+        assert_eq!(check_x25519_public(&good), Ok(()));
+        let mut high_bit = good;
+        high_bit[31] |= 0x80;
+        assert_eq!(check_x25519_public(&high_bit), Err(CryptoError::Auth));
+        let mut p_plus_two = [0xff; 32];
+        p_plus_two[0] = 0xef;
+        p_plus_two[31] = 0x7f;
+        assert_eq!(check_x25519_public(&p_plus_two), Err(CryptoError::Auth));
+        for point in X25519_SMALL_ORDER {
+            assert_eq!(check_x25519_public(&point), Err(CryptoError::Auth));
+        }
     }
 }
