@@ -1,0 +1,19 @@
+[package]
+name = "envs-cli"
+description = "The envs command line."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "envs"
+path = "src/main.rs"
+
+[dependencies]
+envs-core = { path = "../envs-core" }
+
+[lints]
+workspace = true

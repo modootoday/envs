@@ -1,0 +1,15 @@
+[package]
+name = "envs-wasm"
+description = "WebAssembly build of envs helpers for edge runtimes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+envs-core = { path = "../envs-core" }
+
+[lints]
+workspace = true
