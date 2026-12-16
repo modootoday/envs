@@ -10,3 +10,6 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   (`@modootoday/envs` 0.1.0 to 0.6.0) are frozen and keep their original license.
 - Rust workspace with the `envs` binary (`--version`, `--help`) and the crates later phases fill;
   CI runs format, clippy, tests on Linux, macOS and Windows, `cargo deny` and a wasm32 build.
+- Release dry run (`release` workflow, manual): binaries for Linux x64/arm64, macOS arm64/x64
+  and Windows x64 with build provenance, SHA-256 sums, and the npm installer plus per-platform
+  packages packed but not published.
