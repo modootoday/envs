@@ -1,6 +1,6 @@
 [package]
 name = "envs-crypto"
-description = "Sealing and key wrapping for the envs catalog."
+description = "Sealing, key wrapping and signatures for the envs catalog."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,21 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-envs-core = { path = "../envs-core" }
+aes-gcm = { version = "=0.11.1", features = ["zeroize"] }
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "=0.11.0", features = ["zeroize"] }
+curve25519-dalek = "=5.1.0"
+ed25519-dalek = "=3.0.0"
+getrandom = "=0.4.3"
+hkdf = "=0.13.0"
+hmac = { version = "=0.13.0", features = ["zeroize"] }
+hpke = { version = "=0.15.2", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
+scrypt = "=0.12.0"
+sha2 = "=0.11.3"
+subtle = "=2.6.1"
+unicode-general-category = "=1.1.0"
+unicode-normalization = "=0.1.26"
+zeroize = "=1.9.2"
 
 [lints]
 workspace = true
