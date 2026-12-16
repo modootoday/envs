@@ -1,0 +1,10 @@
+{
+  "name": "envs-v4-vectors",
+  "private": true,
+  "description": "Makes and checks catalog v4 test vectors with the 0.x implementation.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@modootoday/envs": "0.6.0"
+  }
+}
