@@ -1,0 +1,15 @@
+[package]
+name = "envs-lua"
+description = "The Luau host that runs envs connectors and layout profiles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+envs-core = { path = "../envs-core" }
+
+[lints]
+workspace = true

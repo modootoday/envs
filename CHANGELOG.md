@@ -8,3 +8,5 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 - The 1.0 rewrite starts in this repository under the Apache License 2.0. The 0.x releases on npm
   (`@modootoday/envs` 0.1.0 to 0.6.0) are frozen and keep their original license.
+- Rust workspace with the `envs` binary (`--version`, `--help`) and the crates later phases fill;
+  CI runs format, clippy, tests on Linux, macOS and Windows, `cargo deny` and a wasm32 build.
