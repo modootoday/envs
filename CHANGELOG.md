@@ -1,0 +1,10 @@
+# Changelog
+
+All notable changes to envs 1.0 and later are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+- The 1.0 rewrite starts in this repository under the Apache License 2.0. The 0.x releases on npm
+  (`@modootoday/envs` 0.1.0 to 0.6.0) are frozen and keep their original license.
