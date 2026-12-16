@@ -1,0 +1,33 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repository:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Required files are present
+        run: |
+          for f in LICENSE NOTICE README.md CONTRIBUTING.md SECURITY.md TRADEMARKS.md; do
+            test -s "$f" || { echo "missing $f"; exit 1; }
+          done
+      - name: Commits in a pull request are signed off
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          for c in $(git rev-list "$BASE..$HEAD"); do
+            git show -s --format=%B "$c" | grep -q '^Signed-off-by: ' || { echo "not signed off: $c"; missing=1; }
+          done
+          exit "$missing"
