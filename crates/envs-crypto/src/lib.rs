@@ -1,7 +1,17 @@
-//! Sealing and key wrapping for the envs catalog. Arrives in phase P3.
+//! Sealing, key wrapping and signatures for the envs catalog (docs/format/catalog-v5.md).
+//! Every primitive comes from a reviewed library; this crate only composes them.
 
-/// Version of the envs engine this crate was built with.
-#[must_use]
-pub fn engine_version() -> &'static str {
-    envs_core::VERSION
-}
+pub mod ctx;
+pub mod envelope;
+pub mod error;
+pub mod hex;
+pub mod hpke_wrap;
+pub mod identity;
+pub mod kdf;
+pub mod key;
+pub mod random;
+pub mod recovery;
+pub mod v4;
+
+pub use error::CryptoError;
+pub use key::Key32;

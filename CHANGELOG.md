@@ -16,3 +16,7 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 - Catalog format version 5 specification (`docs/format/catalog-v5.md`): a signed, hash-chained
   operation log with sealed blobs, and the version 4 import rules. Version 4 known-answer
   vectors made by envs 0.6.0 (`vectors/v4`) and their generator (`tools/vectors/v4`).
+- `envs-crypto`: the version 5 envelope (XChaCha20-Poly1305), `ctx` domain separation, HKDF,
+  HMAC, Argon2id with bounded costs, HPKE recipient wraps, Ed25519 identities verified strictly
+  with canonical prime-order keys, recovery codes and passphrases, and a version 4 reader that
+  opens every 0.6.0 vector.
