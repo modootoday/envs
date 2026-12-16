@@ -1,0 +1,44 @@
+{
+  "platforms": {
+    "linux-x64": {
+      "target": "x86_64-unknown-linux-gnu",
+      "runner": "ubuntu-24.04",
+      "package": "@modootoday/envs-linux-x64",
+      "os": "linux",
+      "cpu": "x64",
+      "binary": "envs"
+    },
+    "linux-arm64": {
+      "target": "aarch64-unknown-linux-gnu",
+      "runner": "ubuntu-24.04-arm",
+      "package": "@modootoday/envs-linux-arm64",
+      "os": "linux",
+      "cpu": "arm64",
+      "binary": "envs"
+    },
+    "darwin-arm64": {
+      "target": "aarch64-apple-darwin",
+      "runner": "macos-15",
+      "package": "@modootoday/envs-darwin-arm64",
+      "os": "darwin",
+      "cpu": "arm64",
+      "binary": "envs"
+    },
+    "darwin-x64": {
+      "target": "x86_64-apple-darwin",
+      "runner": "macos-15-intel",
+      "package": "@modootoday/envs-darwin-x64",
+      "os": "darwin",
+      "cpu": "x64",
+      "binary": "envs"
+    },
+    "win32-x64": {
+      "target": "x86_64-pc-windows-msvc",
+      "runner": "windows-2025",
+      "package": "@modootoday/envs-win32-x64",
+      "os": "win32",
+      "cpu": "x64",
+      "binary": "envs.exe"
+    }
+  }
+}

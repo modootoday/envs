@@ -1,0 +1,25 @@
+{
+  "name": "@modootoday/envs",
+  "version": "0.0.0-dev",
+  "description": "One end-to-end encrypted catalog for every env file, delivered to local, CI, edge and containers.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/modootoday/envs.git"
+  },
+  "homepage": "https://github.com/modootoday/envs#readme",
+  "bugs": "https://github.com/modootoday/envs/issues",
+  "bin": {
+    "envs": "bin/envs.js"
+  },
+  "files": [
+    "bin/envs.js",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {}
+}
