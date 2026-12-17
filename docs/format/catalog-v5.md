@@ -483,8 +483,11 @@ Version 4 catalogs (envs 0.x) are SQLite files with `schema_meta.version` from 1
 untrusted input. An importer:
 
 1. MUST copy the file, and its `-wal` file if one exists, into a private temporary directory,
-   open the copy with the settings of section 8 so SQLite applies the WAL, and never open the
-   original. It refuses a version below 1 or above 4. It refuses every `sqlite_schema` row
+   open the copy with the hardening of section 8, and never open the original. The WAL
+   refusal of section 8 applies to version 5 catalogs only: SQLite applies the copied `-wal`
+   file. A `-journal` file is ignored. No lock is taken on the original, so a copy taken
+   during a write may miss it; the importer SHOULD tell the user to stop every 0.x writer
+   first. It refuses a version below 1 or above 4. It refuses every `sqlite_schema` row
    except:
    - tables named `schema_meta`, `sources`, `keys`, `items`, `releases`, `pointer`,
      `dek_wraps`, `kek_history`, `audit`, `alias_retired`, `template_ref` and `watch_targets`
@@ -509,13 +512,14 @@ untrusted input. An importer:
    `envs:item:v1:<source_id>:<lowercase hex key_hash>:<revision_id>`. The plaintext is UTF-8
    `NAME=value`, split at the first `=`. These items are skipped and listed in the report, and
    the import goes on: one that does not open, one with no `=`, one whose `key_hash` is not the
-   version 4 name MAC of `NAME`, and one whose `NAME` is not a valid secret name.
+   version 4 name MAC of `NAME`, one whose `NAME` is not a valid secret name, one whose source
+   or release is unknown, a duplicate (same source, `NAME` and release), and a malformed row.
 4. Maps each source to a set. Set names are public metadata (section 1.1), so the importer
    shows the mapping and lets the user rename before writing. The default name is the source
    alias with ASCII letters lowered, every other character outside `[a-z0-9._-]` replaced by
    `-`, leading characters outside `[a-z0-9]` dropped, `source` if nothing is left, and the
    result cut to 63 characters. Collisions get a numeric suffix within that length, and the
-   report lists them.
+   report lists them. Retired sources are imported like the others.
 5. Treats version 4 order, completeness, times and the `pointer` as unauthenticated:
    - It shows the releases and the pointer, and asks the user to confirm.
    - Version numbers follow the confirmed release order, oldest first.
@@ -523,6 +527,7 @@ untrusted input. An importer:
    - Values of every other release, older or newer, are imported `disabled`.
    - Every imported version, enabled or not, has the origin
      `{ "import": "v4", "file_sha256": <hex>, "release": <decimal> }`, all values text.
+     `<decimal>` is the release's position in the confirmed order, from 1.
    - Version 4 normalised codes with any Unicode whitespace and case mapping; this importer
      accepts only the characters of section 7.2, so a user may need to retype a code.
 6. Issues fresh recovery codes. Version 4 codes MUST NOT be reused, because the version 4 file

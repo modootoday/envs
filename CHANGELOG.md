@@ -29,3 +29,19 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   path, a writer for every operation (a rotation refuses over unreadable live secrets unless the
   caller allows destroying them), and
   locked, durable trust records with the section 9.2 open order.
+- Version 4 import (catalog-v5 section 12) in `envs-store`: a private copy of the 0.x file and
+  its WAL, an allow-listed schema, unlock by `ENVS_KEK` or a 0.x recovery code, bad items
+  skipped and reported, releases and pointer confirmed by the user, fresh recovery codes, and
+  per-source counts and digests computed on both sides. `envs import v4 <catalog.db> --dry-run`
+  runs it without writing; writing waits for identity files. A failed write removes the partial
+  catalog and the trust record changes it made, so a retry at the same path works.
+- Format section 12 clarified: the section 8 WAL refusal is for version 5 catalogs only (the
+  copied `-wal` is applied, a `-journal` file is ignored, and the importer should ask the user to
+  stop every 0.x writer first); the origin `release` is the position in the confirmed order,
+  from 1; retired sources are imported; items with an unknown source or release, duplicates and
+  malformed rows are also skipped and reported.
+
+### Known limitations
+
+- `envs import v4` shows a recovery code as it is typed; prompts without echo arrive with key
+  providers. The command warns before reading a code from a terminal.

@@ -59,6 +59,51 @@ impl std::fmt::Debug for Unlock<'_> {
     }
 }
 
+fn sextet(c: u8) -> Option<u32> {
+    let v = match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => return None,
+    };
+    Some(u32::from(v))
+}
+
+/// Decodes `ENVS_KEK`: exactly 32 bytes in standard base64 with padding (RFC 4648 section 4),
+/// canonical, with nothing around it.
+///
+/// # Errors
+/// `Input` for any other text; the error never repeats it.
+pub fn decode_kek(text: &str) -> Result<Key32, CryptoError> {
+    const REFUSED: CryptoError =
+        CryptoError::Input("ENVS_KEK is not 32 bytes in standard base64 with padding");
+    let bytes = text.as_bytes();
+    if bytes.len() != 44 || bytes[43] != b'=' {
+        return Err(REFUSED);
+    }
+    let mut out = Zeroizing::new([0u8; 32]);
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    let mut filled = 0usize;
+    for &c in &bytes[..43] {
+        acc = (acc << 6) | sextet(c).ok_or(REFUSED)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out[filled] = (acc >> bits).to_be_bytes()[3];
+            filled += 1;
+            acc &= (1 << bits) - 1;
+        }
+    }
+    // 43 characters carry 258 bits; the last two must be zero in a canonical encoding.
+    if acc != 0 {
+        return Err(REFUSED);
+    }
+    Ok(Key32::from_bytes(*out))
+}
+
 /// An untrusted file may list many wraps; only this many unretired ones are tried.
 const MAX_WRAPS_TRIED: usize = 16;
 

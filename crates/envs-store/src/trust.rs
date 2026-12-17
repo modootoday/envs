@@ -328,6 +328,32 @@ impl TrustStore {
         self.write(&record)
     }
 
+    /// Undoes what creating a catalog at path `key` did to the store, after that catalog file
+    /// failed and is gone: removes each record absent from `before` that names `key`, and
+    /// gives `key` back to each record of `before` that lost it. Nothing else changes.
+    ///
+    /// # Errors
+    /// On any I/O or record failure.
+    pub(crate) fn undo_create(&self, before: &[TrustRecord], key: &str) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        let names = |r: &TrustRecord| r.paths.iter().any(|p| p == key);
+        for mut record in self.all()? {
+            match before
+                .iter()
+                .find(|b| b.genesis_hash == record.genesis_hash)
+            {
+                None if names(&record) => fs::remove_file(self.file_of(&record.genesis_hash))?,
+                Some(old) if names(old) && !names(&record) => {
+                    record.paths.push(key.to_owned());
+                    self.write(&record)?;
+                }
+                _ => {}
+            }
+        }
+        platform::sync_dir(&self.dir)?;
+        Ok(())
+    }
+
     /// The explicit reset of section 9.2 step 4: names the entry to trust, even backward.
     ///
     /// # Errors

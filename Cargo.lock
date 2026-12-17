@@ -258,6 +258,9 @@ name = "envs-cli"
 version = "1.0.0-alpha.0"
 dependencies = [
  "envs-core",
+ "envs-crypto",
+ "envs-store",
+ "zeroize",
 ]
 
 [[package]]
@@ -311,6 +314,7 @@ dependencies = [
 name = "envs-store"
 version = "1.0.0-alpha.0"
 dependencies = [
+ "aes-gcm",
  "envs-core",
  "envs-crypto",
  "rusqlite",

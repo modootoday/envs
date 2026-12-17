@@ -4,6 +4,7 @@
 pub mod error;
 pub mod file;
 pub mod ids;
+pub mod import_v4;
 pub mod keys;
 pub mod payload;
 mod platform;

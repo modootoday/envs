@@ -104,7 +104,7 @@ fn pragma_text(conn: &Connection, name: &str) -> Result<String, StoreError> {
 }
 
 /// The settings every reader and writer applies before reading the schema.
-fn harden(conn: &Connection) -> Result<(), StoreError> {
+pub(crate) fn harden(conn: &Connection) -> Result<(), StoreError> {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_LENGTH)?;
