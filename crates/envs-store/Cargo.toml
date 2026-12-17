@@ -1,0 +1,18 @@
+[package]
+name = "envs-store"
+description = "The version 5 catalog file: log replay, reads, writes and trust records."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+envs-core = { path = "../envs-core" }
+envs-crypto = { path = "../envs-crypto" }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "limits"] }
+zeroize = "=1.9.2"
+
+[lints]
+workspace = true
