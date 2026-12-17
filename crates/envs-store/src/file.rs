@@ -2,7 +2,6 @@
 
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use envs_core::op::{Hash, Uuid};
@@ -13,6 +12,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, params};
 
 use crate::error::StoreError;
+use crate::platform::{self, FileId};
 use crate::schema;
 
 const MAX_LENGTH: i32 = 64 * 1024 * 1024;
@@ -54,22 +54,6 @@ pub struct Catalog {
     writable: bool,
 }
 
-/// The device and inode of an open file, to see that a path still names it later.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileId {
-    dev: u64,
-    ino: u64,
-}
-
-impl FileId {
-    fn of(meta: &std::fs::Metadata) -> Self {
-        Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
-        }
-    }
-}
-
 /// Refuses a file whose header selects WAL: SQLite enters WAL when byte 18 or byte 19 is 2.
 /// Returns the identity of the file whose header was read.
 fn refuse_wal(path: &Path) -> Result<FileId, StoreError> {
@@ -93,7 +77,7 @@ fn refuse_wal(path: &Path) -> Result<FileId, StoreError> {
 /// Closes the gap between the header read and the SQLite open: the path must still name the
 /// same file, and SQLite must not report WAL before any setting changes the journal mode.
 fn same_file_no_wal(conn: &Connection, path: &Path, before: FileId) -> Result<(), StoreError> {
-    if FileId::of(&std::fs::metadata(path)?) != before {
+    if refuse_wal(path)? != before {
         return Err(StoreError::File("the file changed while it was opened"));
     }
     if pragma_text(conn, "journal_mode")? == "wal" {
@@ -209,11 +193,7 @@ impl Catalog {
     /// # Errors
     /// When the path exists or SQLite fails.
     pub fn create(path: &Path, catalog_id: &Uuid) -> Result<Self, StoreError> {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
+        platform::private_file(OpenOptions::new().write(true).create_new(true)).open(path)?;
         let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,

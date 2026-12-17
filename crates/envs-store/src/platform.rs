@@ -1,0 +1,66 @@
+//! The only place that differs by operating system: private file modes and file identity.
+//! Elsewhere the privacy of a file rests on the user's profile directory and its ACLs.
+
+use std::fs::{DirBuilder, Metadata, OpenOptions};
+
+/// New files readable and writable by the owner only.
+pub fn private_file(options: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600)
+    }
+    #[cfg(not(unix))]
+    {
+        options
+    }
+}
+
+/// New directories usable by the owner only.
+pub fn private_dir(builder: &mut DirBuilder) -> &mut DirBuilder {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700)
+    }
+    #[cfg(not(unix))]
+    {
+        builder
+    }
+}
+
+/// True when group or other may use the file or directory.
+#[must_use]
+pub fn open_to_others(meta: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o077 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// Device and inode where the system has them, so a path can be checked to still name the
+/// same file; elsewhere the caller re-reads the header instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileId(Option<(u64, u64)>);
+
+impl FileId {
+    #[must_use]
+    pub fn of(meta: &Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Self(Some((meta.dev(), meta.ino())))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            Self(None)
+        }
+    }
+}

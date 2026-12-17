@@ -509,6 +509,7 @@ fn unreadable_secrets_refuse_rotation_by_default_and_are_planned() {
     reads(&w.session, Unlock::Identity(&w.owner), "a", "TOKEN").unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_lowering_stopped_after_its_destroy_entry_reports_what_it_destroyed() {
     use std::os::unix::fs::PermissionsExt;

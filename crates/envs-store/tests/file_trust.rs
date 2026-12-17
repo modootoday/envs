@@ -13,6 +13,7 @@ fn raw(path: &std::path::Path) -> Connection {
     Connection::open(path).unwrap()
 }
 
+#[cfg(unix)]
 #[test]
 fn created_file_has_the_exact_schema_and_mode() {
     use std::os::unix::fs::PermissionsExt;
@@ -166,6 +167,7 @@ fn truncation_never_erases_a_concurrent_append() {
     assert!(s.state().set_by_name("slow").is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn trust_records_are_private_locked_and_never_move_backward() {
     use std::os::unix::fs::PermissionsExt;

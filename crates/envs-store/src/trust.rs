@@ -3,13 +3,13 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use envs_core::cbor::{self, Value};
 use envs_core::op::{Hash, Uuid};
 
 use crate::error::StoreError;
+use crate::platform;
 
 const TAG: &str = "envs-trust";
 const VERSION: u64 = 1;
@@ -108,20 +108,12 @@ pub fn path_key(path: &Path) -> Result<String, StoreError> {
 }
 
 /// Refuses a trust directory or record that group or other can read or write.
-#[cfg(unix)]
 fn private(meta: &fs::Metadata, what: &'static str) -> Result<(), StoreError> {
-    use std::os::unix::fs::PermissionsExt;
-    let group_or_other = meta.permissions().mode() & 0o077;
-    if group_or_other == 0 {
-        Ok(())
-    } else {
+    if platform::open_to_others(meta) {
         Err(StoreError::TrustRecord(what))
+    } else {
+        Ok(())
     }
-}
-
-#[cfg(not(unix))]
-fn private(_meta: &fs::Metadata, _what: &'static str) -> Result<(), StoreError> {
-    Ok(())
 }
 
 fn read_record(path: &Path) -> Result<Option<TrustRecord>, StoreError> {
@@ -140,11 +132,8 @@ fn read_record(path: &Path) -> Result<Option<TrustRecord>, StoreError> {
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file =
+        platform::private_file(OpenOptions::new().write(true).create_new(true)).open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
@@ -162,10 +151,7 @@ impl TrustStore {
     /// # Errors
     /// When the directory cannot be created or is not private.
     pub fn new(dir: &Path) -> Result<Self, StoreError> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+        platform::private_dir(fs::DirBuilder::new().recursive(true)).create(dir)?;
         private(
             &fs::metadata(dir)?,
             "the trust directory is open to group or other",
@@ -182,13 +168,14 @@ impl TrustStore {
 
     /// An exclusive advisory lock over the whole store.
     fn lock(&self) -> Result<StoreLock, StoreError> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(self.dir.join(LOCK))?;
+        let file = platform::private_file(
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false),
+        )
+        .open(self.dir.join(LOCK))?;
         file.lock()?;
         Ok(StoreLock { _file: file })
     }

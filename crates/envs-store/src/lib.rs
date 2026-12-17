@@ -6,6 +6,7 @@ pub mod file;
 pub mod ids;
 pub mod keys;
 pub mod payload;
+mod platform;
 pub mod read;
 pub mod replay;
 pub mod schema;
