@@ -13,6 +13,8 @@ pub enum CryptoError {
     Random,
     /// A recovery code or passphrase was not accepted.
     Input(&'static str),
+    /// A key provider was asked to open a wrap of a kind it does not hold a secret for.
+    Unsupported(&'static str),
 }
 
 impl fmt::Display for CryptoError {
@@ -25,6 +27,7 @@ impl fmt::Display for CryptoError {
             Self::Params(what) => write!(f, "parameters refused: {what}"),
             Self::Random => f.write_str("the operating system random source failed"),
             Self::Input(what) => write!(f, "input refused: {what}"),
+            Self::Unsupported(what) => write!(f, "not this key provider's wrap: {what}"),
         }
     }
 }

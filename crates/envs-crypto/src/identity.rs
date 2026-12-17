@@ -94,6 +94,12 @@ impl Identity {
     pub fn x25519_secret(&self) -> &Key32 {
         &self.x25519_secret
     }
+
+    /// The 32-byte Ed25519 seed, which only the identity file stores.
+    #[must_use]
+    pub fn ed25519_seed(&self) -> Key32 {
+        Key32::from_bytes(self.signing.to_bytes())
+    }
 }
 
 /// Accepts an Ed25519 public key only if its encoding is canonical and the point is in the

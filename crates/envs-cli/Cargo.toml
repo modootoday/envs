@@ -16,7 +16,11 @@ path = "src/main.rs"
 envs-core = { path = "../envs-core" }
 envs-crypto = { path = "../envs-crypto" }
 envs-store = { path = "../envs-store" }
+rpassword = "=7.5.5"
 zeroize = "=1.9.2"
+
+[dev-dependencies]
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "limits"] }
 
 [lints]
 workspace = true

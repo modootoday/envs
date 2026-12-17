@@ -20,6 +20,7 @@ pub fn crypto_class(e: &CryptoError) -> &'static str {
         CryptoError::Params(_) => "params",
         CryptoError::Random => "random",
         CryptoError::Input(_) => "input",
+        CryptoError::Unsupported(_) => "unsupported",
     }
 }
 

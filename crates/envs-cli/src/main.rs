@@ -2,16 +2,21 @@ use std::io::IsTerminal;
 use std::process::ExitCode;
 
 mod args;
+mod identity;
 mod import;
+mod secret;
+mod state;
 
 fn main() -> ExitCode {
+    let stdin_terminal = std::io::stdin().is_terminal();
     let env = args::Env {
         kek: match std::env::var("ENVS_KEK") {
             Ok(text) => args::Kek::Text(zeroize::Zeroizing::new(text)),
             Err(std::env::VarError::NotPresent) => args::Kek::Unset,
             Err(std::env::VarError::NotUnicode(_)) => args::Kek::NotUnicode,
         },
-        stdin_terminal: std::io::stdin().is_terminal(),
+        terminal: stdin_terminal.then_some(secret::terminal_prompt as secret::TerminalPrompt),
+        state_dir: state::state_dir(|name| std::env::var_os(name)),
     };
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();

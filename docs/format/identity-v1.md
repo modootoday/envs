@@ -1,0 +1,165 @@
+# envs identity file, version 1
+
+Status: draft 1. This document is normative for any implementation that reads or writes an envs
+identity file. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Names such
+as `ctx`, `PWKDF`, `RAND` and "envelope" are those of the catalog format
+(`docs/format/catalog-v5.md`, sections 2 and 3).
+
+An identity (catalog-v5 section 4) is an X25519 key pair, which opens `recipient` wraps, and an
+Ed25519 key pair, which signs log entries. The identity file holds the private half of one
+identity on one machine, either sealed under a passphrase or plain.
+
+## 1. Threat model
+
+- **A reader of a sealed file without the passphrase** learns the public keys and the KDF
+  parameters. They can test passphrase guesses offline, at the cost of one Argon2id call per
+  guess.
+- **A reader of a plain file** learns the private keys. Only the file mode and its location
+  keep such a reader out, so section 6 refuses a plain file in a location that is not private.
+- **A writer of the file** (anyone who can change or replace it) cannot alter a sealed file
+  without the change being detected when it is opened. A plain file can be replaced by one
+  holding another identity; the location check of section 6 refuses a plain file that such a
+  writer could reach through the file or its directory.
+
+Not covered: a process running as the same user, a writer who can act as the user, and a user
+who forces a plain file into a shared location (section 6.3).
+
+## 2. Encoding
+
+The file is a fixed-width byte string. Integers are big-endian.
+
+| Offset | Length | Field | Value |
+| --- | --- | --- | --- |
+| 0 | 6 | `magic` | ASCII `ENVSID` |
+| 6 | 1 | `version` | `1` |
+| 7 | 1 | `kind` | `0` plain, `1` passphrase |
+| 8 | 32 | `x25519_public` | the identity's X25519 public key |
+| 40 | 32 | `ed25519_public` | the identity's Ed25519 public key |
+
+A plain file (`kind = 0`) continues with:
+
+| Offset | Length | Field |
+| --- | --- | --- |
+| 72 | 32 | `x25519_secret`: the X25519 private key, clamped (see below) |
+| 104 | 32 | `ed25519_seed`: the Ed25519 private key of RFC 8032 section 5.1.5 |
+
+It is exactly 136 bytes.
+
+A passphrase file (`kind = 1`) continues with:
+
+| Offset | Length | Field |
+| --- | --- | --- |
+| 72 | 16 | `salt` |
+| 88 | 4 | `u32(m)`, in KiB |
+| 92 | 4 | `u32(t)` |
+| 96 | 4 | `u32(p)` |
+| 100 | 114 | `sealed`: an envelope (catalog-v5 section 3) of a 64-byte plaintext |
+
+It is exactly 214 bytes.
+
+`x25519_secret` is stored clamped as in RFC 7748 `decodeScalar25519`: the low three bits of byte
+0 are clear, the top bit of byte 31 is clear and the bit below it is set. X25519 ignores those
+bits, so a writer clamps before it writes, and a reader refuses an unclamped value in either
+kind; otherwise several files would hold one key.
+
+A reader MUST refuse a file whose magic, version or kind differs, or whose length is not the
+exact length of its kind. Every field has a fixed width, so each file has one encoding and
+nothing else needs parsing. This is why the format is neither CBOR nor text: there is no
+variable-length field that would need either, and the private keys never pass through a general
+decoder.
+
+## 3. Sealing
+
+- `prefix` is the first 100 bytes of the file: every byte before `sealed`.
+- The key is `PWKDF(passphrase, salt, m, t, p)`, where `passphrase` is the UTF-8 of what the user
+  typed, normalised to NFC as in catalog-v5 section 7.2.
+- `sealed` is an envelope under that key with `key_epoch = 0`, plaintext
+  `x25519_secret || ed25519_seed`, and context `ctx("identity-file", prefix)`. The `kind` value
+  `identity-file` is used for nothing else.
+- Writers use a fresh `RAND(16)` salt, a fresh nonce, and m = 65536 KiB, t = 3, p = 1. They
+  apply the writer rules of catalog-v5 section 7.2 to the passphrase: they refuse a passphrase
+  with unassigned code points or shorter than 16 characters.
+- Readers MUST refuse `m`, `t` or `p` outside the bounds of catalog-v5 section 7.2 before they
+  run PWKDF.
+- Readers MUST refuse an envelope whose format byte is not `2`, whose nonce length is not `24`,
+  or whose `key_epoch` is not `0`. As in catalog-v5 section 3, every failure to open, a wrong
+  passphrase included, is one undifferentiated error.
+
+Because `prefix` is the context, a change to the public keys, the salt or the costs makes the
+file fail to open.
+
+## 4. Checking the keys
+
+After a reader has the two private keys, from either kind, it:
+
+1. refuses an unclamped `x25519_secret` (section 2)
+2. derives the X25519 public key from `x25519_secret` (RFC 7748) and the
+   Ed25519 public key from `ed25519_seed` (RFC 8032 section 5.1.5)
+3. refuses the file unless both equal the stored `x25519_public` and `ed25519_public`
+4. refuses the file unless both public keys pass the key checks of catalog-v5 section 4
+
+The file stores no fingerprint. The fingerprint is computed from the derived keys as in
+catalog-v5 section 4. A reader MUST NOT trust the stored public keys of a sealed file, or a
+fingerprint computed from them, before it has opened the file and checked them.
+
+## 5. Writers
+
+- A writer creates the file exclusively and never replaces an existing file or follows a
+  symbolic link at the path.
+- On Unix it creates the file with mode 0600, and any missing directory on the way with mode
+  0700. It makes the file durable before it reports success.
+- It refuses to create a plain file in a directory that is not private (section 6), unless the
+  user forced it (section 6.3).
+
+## 6. Private locations
+
+### 6.1 Definition
+
+On Unix a location is **private** when all of these hold, checked on the file as opened and on
+the directory that contains it:
+
+- the path is not a symbolic link, and it names a regular file
+- the file mode grants no permission to group or other (`mode & 0o077 = 0`)
+- the directory mode grants no permission to group or other
+- the file and the directory have the same owner
+
+A location that fails any of these is **shared**. A world-writable temporary directory, a home
+directory readable by others and a directory owned by another user are all shared. A reader
+that cannot obtain the metadata it needs treats the location as shared.
+
+Systems without Unix permission bits express access with ACLs. The reference implementation
+does not read them yet and relies on the user's profile directory, as it does for trust
+records; an implementation SHOULD apply an equivalent ACL check where it can.
+
+### 6.2 Rules
+
+- A plain identity file in a shared location MUST be refused, by a writer before it creates the
+  file and by a reader before it uses the keys.
+- A passphrase file is not refused for its location: its keys are sealed. Writers still create
+  it with mode 0600.
+- A reader reads at most one byte more than the longest valid file (215 bytes) and refuses
+  anything longer.
+
+### 6.3 Forcing
+
+The user MAY force a plain file into a shared location for one command, for example
+`envs identity new --force-plain`. Forcing is never a default, is never stored, and a writer
+that forces SHOULD say that it skipped the check.
+
+## 7. Refused cases
+
+An implementation MUST refuse each of these:
+
+- a magic other than `ENVSID`, a version other than `1`, a kind other than `0` or `1`
+- a plain kind at the passphrase length, a passphrase kind at the plain length, a short file,
+  an empty file, and any trailing byte
+- `m` below 65536 or above 1048576, `t` below 3 or above 16, `p` below 1 or above 4
+- a wrong passphrase, and any changed byte of a passphrase file
+- a plain file whose private keys do not reproduce its public keys
+- an unclamped `x25519_secret`, though it names the same key
+- a plain file in a shared location, unless forced
+- a passphrase with unassigned code points or shorter than 16 characters, when writing
+
+The reference implementation's tests (`crates/envs-crypto/src/identity_file/tests.rs`) build a
+plain file and a passphrase file from fixed keys, salt and nonce, check their exact layout and
+the SHA-256 of the passphrase file, and check every case above.

@@ -48,11 +48,8 @@ fn envelopes_open_to_the_recorded_plaintext() {
     }
 }
 
-#[test]
-fn wraps_open_with_the_kek_and_the_recovery_code() {
-    let all = vectors();
-    let owned: Vec<WrapRow> = all
-        .get("wraps")
+fn wrap_rows(all: &Value) -> Vec<WrapRow> {
+    all.get("wraps")
         .list()
         .iter()
         .map(|w| {
@@ -66,8 +63,11 @@ fn wraps_open_with_the_kek_and_the_recovery_code() {
                 unhex(str_of(w, "envelope")),
             )
         })
-        .collect();
-    let wraps: Vec<Wrap<'_>> = owned
+        .collect()
+}
+
+fn wraps_of(owned: &[WrapRow]) -> Vec<Wrap<'_>> {
+    owned
         .iter()
         .map(|(wrap_id, method, salt, n, r, p, envelope)| Wrap {
             wrap_id,
@@ -79,7 +79,51 @@ fn wraps_open_with_the_kek_and_the_recovery_code() {
             envelope,
             retired: false,
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn providers_answer_version_4_requests() {
+    use crate::provider::{EnvsKek, KeyProvider, Passphrase, RecoveryCode, UnlockRequest};
+    use zeroize::Zeroizing;
+    let all = vectors();
+    let owned = wrap_rows(&all);
+    let wraps = wraps_of(&owned);
+    let request = UnlockRequest::V4 { wraps: &wraps };
+    let dek = unhex(str_of(&all, "dek"));
+    let kek = EnvsKek::new(key(str_of(&all, "kek")));
+    assert_eq!(kek.unlock(&request).unwrap().as_slice(), dek.as_slice());
+    let code = RecoveryCode::new(Zeroizing::new(str_of(&all, "recovery_code").to_owned()));
+    assert_eq!(code.unlock(&request).unwrap().as_slice(), dek.as_slice());
+    let wrong = EnvsKek::new(Key32::from_bytes([9; 32]));
+    assert_eq!(wrong.unlock(&request).err(), Some(CryptoError::Auth));
+    let passphrase = Passphrase::new(Zeroizing::new("a passphrase of length".to_owned()));
+    assert!(matches!(
+        passphrase.unlock(&request),
+        Err(CryptoError::Unsupported(_))
+    ));
+    let costly: Vec<Wrap<'_>> = wraps.iter().map(|w| Wrap { n: 1 << 16, ..*w }).collect();
+    let costly = UnlockRequest::V4 { wraps: &costly };
+    assert!(matches!(code.unlock(&costly), Err(CryptoError::Params(_))));
+    assert_eq!(
+        kek.unlock(&costly).unwrap().as_slice(),
+        dek.as_slice(),
+        "the kek wrap has no scrypt cost to refuse"
+    );
+    let bad = RecoveryCode::new(Zeroizing::new("not a code!".to_owned()));
+    assert!(matches!(bad.unlock(&request), Err(CryptoError::Input(_))));
+    assert_eq!(kek.describe(), "ENVS_KEK (version 4 only)");
+    assert_eq!(
+        format!("{kek:?} {code:?}"),
+        "EnvsKek([redacted]) RecoveryCode([redacted])"
+    );
+}
+
+#[test]
+fn wraps_open_with_the_kek_and_the_recovery_code() {
+    let all = vectors();
+    let owned = wrap_rows(&all);
+    let wraps = wraps_of(&owned);
     let dek = unhex(str_of(&all, "dek"));
     let kek = key(str_of(&all, "kek"));
     assert_eq!(

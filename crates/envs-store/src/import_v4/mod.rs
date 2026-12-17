@@ -16,7 +16,7 @@ use std::path::Path;
 
 use envs_core::op::{Hash, Uuid};
 use envs_crypto::identity::Identity;
-use envs_crypto::v4::Unlock as V4Unlock;
+use envs_crypto::provider::KeyProvider;
 use envs_crypto::{CryptoError, Key32, hex};
 use zeroize::Zeroizing;
 
@@ -169,8 +169,8 @@ pub enum Target<'a> {
 
 #[derive(Debug)]
 pub struct ImportOptions<'a> {
-    /// `ENVS_KEK` or a version 4 recovery code; opens the version 4 file only.
-    pub unlock: V4Unlock<'a>,
+    /// `ENVS_KEK` or a version 4 recovery code, as a key provider answering `V4` requests.
+    pub unlock: &'a dyn KeyProvider,
     /// Becomes the genesis owner and root recipient, and signs every entry.
     pub identity: &'a Identity,
     /// The public identity label of the genesis entry.
@@ -346,7 +346,7 @@ pub fn import_v4(
     let sources = src.sources()?;
     let releases = src.releases()?;
     let stored_pointer = src.pointer()?;
-    let dek = items::unlock(&src.wraps()?, &options.unlock)?;
+    let dek = items::unlock(&src.wraps()?, options.unlock)?;
     let (opened, skipped) = items::open_all(&dek, &sources, &releases, src.items()?);
     drop(dek);
 

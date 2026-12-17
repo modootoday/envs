@@ -1,29 +1,36 @@
-//! `envs import v4 <catalog.db> --dry-run`: reads a version 4 catalog, shows the plan, asks
-//! the user to confirm the unauthenticated releases and pointer, and reports counts and
-//! digests only. Text taken from the version 4 file is escaped before it is shown.
+//! `envs import v4 <catalog.db>`: reads a version 4 catalog, shows the plan, asks the user to
+//! confirm the unauthenticated releases and pointer, then writes a version 5 catalog owned by
+//! an identity file, or with --dry-run only reports. Text from the file is escaped when shown.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use envs_crypto::hex;
 use envs_crypto::identity::Identity;
-use envs_crypto::v4::{Unlock, decode_kek};
-use envs_crypto::{Key32, hex};
+use envs_crypto::provider::{EnvsKek, IdentityKey, KeyProvider, RecoveryCode};
+use envs_store::TrustStore;
 use envs_store::import_v4::{Digest, ImportError, ImportOptions, Plan, Report, Target, import_v4};
 use zeroize::Zeroizing;
 
-use crate::args::Kek;
+use crate::args::{Env, Kek};
+use crate::secret::{self, TerminalPrompt};
 
-pub const USAGE: &str = "Usage: envs import v4 <catalog.db> --dry-run [--set <alias>=<set name>]...\n\n\
-Unlock with ENVS_KEK in the environment, or type a version 4 recovery code when asked.\n";
-
-const NEEDS_IDENTITY: &str = "envs: writing a version 5 catalog needs an identity file, which \
-arrives with key providers; this release imports with --dry-run only\n";
+pub const USAGE: &str = "Usage: envs import v4 <catalog.db> --identity <file> --to <new catalog> \
+[--force-plain] [--set <alias>=<set name>]...\n       envs import v4 <catalog.db> --dry-run \
+[--identity <file>] [--set <alias>=<set name>]...\n\n\
+The identity file becomes the owner of the new catalog. Unlock the version 4 catalog with \
+ENVS_KEK in the environment, or type its recovery code when asked. Secrets are read without \
+echo from the terminal, or one per line from piped input: the identity passphrase, then the \
+recovery code, then the answer to the confirmation.\n";
 
 #[derive(Debug, Default)]
 struct Args {
     path: Option<String>,
     dry_run: bool,
+    identity: Option<String>,
+    to: Option<String>,
+    force_plain: bool,
     renames: Vec<(String, String)>,
 }
 
@@ -37,6 +44,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dry-run" => parsed.dry_run = true,
+            "--force-plain" => parsed.force_plain = true,
+            "--identity" => {
+                parsed.identity = Some(args.next().ok_or("--identity needs a file path")?);
+            }
+            "--to" => parsed.to = Some(args.next().ok_or("--to needs the new catalog path")?),
             "--set" => {
                 let value = args.next().ok_or("--set needs <alias>=<set name>")?;
                 let (alias, name) = value
@@ -53,6 +65,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     }
     if parsed.path.is_none() {
         return Err("missing the version 4 catalog path".to_owned());
+    }
+    if parsed.dry_run && parsed.to.is_some() {
+        return Err("--to writes a catalog; leave it out with --dry-run".to_owned());
+    }
+    if !parsed.dry_run && (parsed.identity.is_none() || parsed.to.is_none()) {
+        return Err("writing needs --identity <file> and --to <new catalog>".to_owned());
     }
     Ok(parsed)
 }
@@ -170,21 +188,28 @@ pub fn show_report(report: &Report, out: &mut impl Write) -> std::io::Result<()>
         digest_line(out, "history", set.v4.history, set.v5.history)?;
     }
     writeln!(out, "Skipped items: {}", report.skipped.len())?;
+    if let Some(genesis) = &report.genesis_hash {
+        writeln!(out, "Genesis hash {}", hex::lower(genesis))?;
+    }
+    if !report.recovery_codes.0.is_empty() {
+        writeln!(
+            out,
+            "Recovery codes, shown this once. Each one opens the whole catalog; keep them offline:"
+        )?;
+        for code in &report.recovery_codes.0 {
+            writeln!(out, "  {}", code.as_str())?;
+        }
+    }
     Ok(())
 }
 
-/// What opens the version 4 file: `ENVS_KEK`, or a recovery code read from `input`.
-enum Secret {
-    Kek(Key32),
-    Code(Zeroizing<String>),
-}
-
+/// What opens the version 4 file: `ENVS_KEK`, or a recovery code the user types.
 fn unlock_secret(
     kek: &Kek,
-    stdin_terminal: bool,
+    terminal: Option<TerminalPrompt>,
     input: &mut impl BufRead,
     err: &mut impl Write,
-) -> Result<Secret, ExitCode> {
+) -> Result<Box<dyn KeyProvider>, ExitCode> {
     let text = match kek {
         Kek::Text(text) if !text.is_empty() => text.as_str(),
         Kek::Unset | Kek::Text(_) => "",
@@ -197,33 +222,66 @@ fn unlock_secret(
         }
     };
     if !text.is_empty() {
-        return decode_kek(text).map(Secret::Kek).map_err(|e| {
-            let _ = writeln!(err, "envs: {e}");
-            ExitCode::from(2)
-        });
+        return match EnvsKek::from_base64(text) {
+            Ok(kek) => Ok(Box::new(kek)),
+            Err(e) => {
+                let _ = writeln!(err, "envs: {e}");
+                Err(ExitCode::from(2))
+            }
+        };
     }
-    if stdin_terminal {
-        // Prompt handling without echo arrives with key providers.
-        let _ = writeln!(err, "envs: warning: the recovery code you type is visible.");
-    }
-    let _ = write!(
-        err,
-        "ENVS_KEK is not set. Recovery code of the version 4 catalog (shown as typed): "
-    );
-    let _ = err.flush();
-    match read_answer(input) {
-        Some(code) if !code.is_empty() => Ok(Secret::Code(code)),
+    let prompt = "ENVS_KEK is not set. Recovery code of the version 4 catalog: ";
+    match secret::read(prompt, terminal, input, err) {
+        Some(code) if !code.is_empty() => Ok(Box::new(RecoveryCode::new(code))),
         _ => {
-            let _ = writeln!(err, "\nenvs: no recovery code was given");
+            let _ = writeln!(err, "envs: no recovery code was given");
             Err(ExitCode::from(2))
+        }
+    }
+}
+
+/// The owner of the new catalog: the identity file, or for a dry run without one a throwaway.
+fn owner(
+    parsed: &Args,
+    terminal: Option<TerminalPrompt>,
+    input: &mut impl BufRead,
+    err: &mut impl Write,
+) -> Result<IdentityKey, ExitCode> {
+    if let Some(path) = &parsed.identity {
+        return crate::identity::unlock(path, parsed.force_plain, terminal, input, err);
+    }
+    Identity::generate().map(IdentityKey::new).map_err(|e| {
+        let _ = writeln!(err, "envs: {e}");
+        ExitCode::FAILURE
+    })
+}
+
+fn target<'a>(parsed: &'a Args, env: &Env, err: &mut impl Write) -> Result<Target<'a>, ExitCode> {
+    let Some(to) = &parsed.to else {
+        return Ok(Target::DryRun);
+    };
+    let Some(state) = &env.state_dir else {
+        let _ = writeln!(
+            err,
+            "envs: no local state directory for the trust record; set ENVS_STATE_DIR"
+        );
+        return Err(ExitCode::FAILURE);
+    };
+    match TrustStore::new(&state.join("trust")) {
+        Ok(trust) => Ok(Target::Write {
+            path: Path::new(to),
+            trust,
+        }),
+        Err(e) => {
+            let _ = writeln!(err, "envs: {e}");
+            Err(ExitCode::FAILURE)
         }
     }
 }
 
 pub fn run(
     args: impl Iterator<Item = String>,
-    kek: &Kek,
-    stdin_terminal: bool,
+    env: &Env,
     input: &mut impl BufRead,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -235,28 +293,21 @@ pub fn run(
             return ExitCode::from(2);
         }
     };
-    if !parsed.dry_run {
-        let _ = err.write_all(NEEDS_IDENTITY.as_bytes());
-        return ExitCode::from(2);
-    }
     let _ = writeln!(
         err,
         "envs: stop every envs 0.x process that may write this catalog; it is copied without a lock."
     );
-    let secret = match unlock_secret(kek, stdin_terminal, input, err) {
-        Ok(secret) => secret,
+    let target = match target(&parsed, env, err) {
+        Ok(target) => target,
         Err(code) => return code,
     };
-    let unlock = match &secret {
-        Secret::Kek(kek) => Unlock::Kek(kek),
-        Secret::Code(code) => Unlock::Recovery(code),
+    let owner = match owner(&parsed, env.terminal, input, err) {
+        Ok(owner) => owner,
+        Err(code) => return code,
     };
-    let identity = match Identity::generate() {
-        Ok(identity) => identity,
-        Err(e) => {
-            let _ = writeln!(err, "envs: {e}");
-            return ExitCode::FAILURE;
-        }
+    let unlock = match unlock_secret(&env.kek, env.terminal, input, err) {
+        Ok(unlock) => unlock,
+        Err(code) => return code,
     };
     let mut unknown_alias = false;
     let mut confirm = |plan: &mut Plan| {
@@ -281,11 +332,11 @@ pub fn run(
         )
     };
     let options = ImportOptions {
-        unlock,
-        identity: &identity,
+        unlock: unlock.as_ref(),
+        identity: owner.identity(),
         label: "envs import v4",
         recovery_codes: 1,
-        target: Target::DryRun,
+        target,
     };
     let path = parsed.path.as_deref().unwrap_or_default();
     let result = import_v4(Path::new(path), options, &mut confirm);
@@ -323,7 +374,29 @@ mod tests {
         assert_eq!(ok.path.as_deref(), Some("c.db"));
         assert!(ok.dry_run);
         assert_eq!(ok.renames, vec![("web".to_owned(), "web-app".to_owned())]);
+        let write = parse(
+            [
+                "v4",
+                "c.db",
+                "--identity",
+                "id",
+                "--to",
+                "new.envs",
+                "--force-plain",
+            ]
+            .iter()
+            .map(ToString::to_string),
+        )
+        .unwrap();
+        assert!(!write.dry_run && write.force_plain);
+        assert_eq!(write.identity.as_deref(), Some("id"));
+        assert_eq!(write.to.as_deref(), Some("new.envs"));
         for bad in [
+            &["v4", "c.db"][..],
+            &["v4", "c.db", "--identity", "id"][..],
+            &["v4", "c.db", "--to", "new.envs"][..],
+            &["v4", "c.db", "--dry-run", "--to", "new.envs"][..],
+            &["v4", "c.db", "--dry-run", "--identity"][..],
             &["v3", "c.db"][..],
             &["v4"][..],
             &["v4", "a.db", "b.db"][..],
