@@ -1,0 +1,19 @@
+{
+ "dialect": "compose-raw",
+ "reference": "docker/cli@v29.10.2 kvfile, docker/compose@v5.8.1 raw format",
+ "derived": "hand",
+ "notes": "bufio.ScanLines drops one CR before LF",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "verified": "docker/cli v29.10.2 kvfile"
+}

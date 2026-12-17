@@ -1,0 +1,10 @@
+{
+ "dialect": "direnv-dotenv",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "pkg/dotenv/parse.go L17 @v2.38.2",
+ "ok": true,
+ "values": [],
+ "findings": [],
+ "verified": "direnv v2.38.2"
+}

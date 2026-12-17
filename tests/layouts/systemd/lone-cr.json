@@ -1,0 +1,19 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L140-160 @v262.2: CR is a NEWLINE",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port"
+}

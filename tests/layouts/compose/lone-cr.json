@@ -1,0 +1,15 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L163-169 @v2.18.0: only LF ends an unquoted value",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1\rB=2"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0"
+}

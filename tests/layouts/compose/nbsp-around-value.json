@@ -1,0 +1,15 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L155, L169, L290-296 @v2.18.0: U+00A0 is space on both sides",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0"
+}

@@ -1,0 +1,19 @@
+{
+ "dialect": "direnv-dotenv",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "pkg/dotenv/parse.go L20 @v2.38.2: colon needs a space",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "x"
+  ]
+ ],
+ "findings": [],
+ "verified": "direnv v2.38.2"
+}

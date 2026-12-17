@@ -1,0 +1,20 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L205, L56-63, L119-125 @v2.18.0: the word becomes an inherited key",
+ "ok": false,
+ "values": [
+  [
+   "A",
+   "x"
+  ]
+ ],
+ "findings": [
+  [
+   1,
+   "inherited-key"
+  ]
+ ],
+ "verified": "compose-go v2.18.0"
+}

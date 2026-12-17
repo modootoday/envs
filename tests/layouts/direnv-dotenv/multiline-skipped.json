@@ -1,0 +1,20 @@
+{
+ "dialect": "direnv-dotenv",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "pkg/dotenv/parse.go L56-66 @v2.38.2: a multi-line value that does not match is dropped silently",
+ "ok": false,
+ "values": [
+  [
+   "C",
+   "1"
+  ]
+ ],
+ "findings": [
+  [
+   1,
+   "skipped-line"
+  ]
+ ],
+ "verified": "direnv v2.38.2"
+}

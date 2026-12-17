@@ -108,6 +108,7 @@ pub(super) fn parse(text: &str) -> Document {
                 key: String::from_utf8_lossy(&s.b[st.key.clone()]).into_owned(),
                 value: Zeroizing::new(String::from_utf8_lossy(&st.value).into_owned()),
                 quote: st.quote,
+                concatenated: false,
                 exported: st.exported,
                 lines: LineSpan {
                     first: index.line_of(first),

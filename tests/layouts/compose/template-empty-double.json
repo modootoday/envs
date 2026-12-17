@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L207, template/template.go L36-49, L209-211 @v2.18.0",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "verified": "compose-go v2.18.0",
+ "error": [
+  1,
+  "invalid-template"
+ ]
+}

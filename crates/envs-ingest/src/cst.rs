@@ -64,6 +64,8 @@ pub struct Entry {
     pub(crate) key: String,
     pub(crate) value: Zeroizing<String>,
     pub(crate) quote: QuoteStyle,
+    /// systemd: the value joins several quoted or bare parts, so no one style rewrites it.
+    pub(crate) concatenated: bool,
     pub(crate) exported: bool,
     pub(crate) lines: LineSpan,
     /// Source bytes to replace when the value changes, quotes included.
@@ -84,6 +86,7 @@ impl Entry {
         &self.value
     }
 
+    /// The style of the value, or of its first part when systemd joins several parts.
     #[must_use]
     pub fn quote(&self) -> QuoteStyle {
         self.quote

@@ -1,0 +1,35 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L174-206 @v2.18.0: a quoted value runs across lines",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "l1\nl2"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0",
+ "entries": [
+  [
+   "A",
+   1,
+   2,
+   "double",
+   false
+  ],
+  [
+   "B",
+   3,
+   3,
+   "bare",
+   false
+  ]
+ ]
+}

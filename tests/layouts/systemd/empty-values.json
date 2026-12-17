@@ -1,0 +1,19 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L102-122, L472 @v262.2",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   ""
+  ],
+  [
+   "B",
+   ""
+  ]
+ ],
+ "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port"
+}

@@ -1,0 +1,15 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L20, L105 @v2.18.0: export not followed by \\s is a key",
+ "ok": true,
+ "values": [
+  [
+   "export",
+   "1"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0"
+}

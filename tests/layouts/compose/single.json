@@ -1,0 +1,35 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L174-206 @v2.18.0: an escaped quote loses its backslash",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "x y"
+  ],
+  [
+   "B",
+   "a'b"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0",
+ "entries": [
+  [
+   "A",
+   1,
+   1,
+   "single",
+   false
+  ],
+  [
+   "B",
+   2,
+   2,
+   "single",
+   false
+  ]
+ ]
+}

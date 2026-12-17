@@ -1,0 +1,19 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L155, L167-168 @v2.18.0: leading space trimmed before the comment cut",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "#c"
+  ],
+  [
+   "B",
+   "#x"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0"
+}

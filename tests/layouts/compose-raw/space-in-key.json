@@ -1,0 +1,14 @@
+{
+ "dialect": "compose-raw",
+ "reference": "docker/cli@v29.10.2 kvfile, docker/compose@v5.8.1 raw format",
+ "derived": "hand",
+ "notes": "pkg/kvfile/kvfile.go L108-113 @v29.10.2",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "verified": "docker/cli v29.10.2 kvfile",
+ "error": [
+  1,
+  "invalid-key"
+ ]
+}

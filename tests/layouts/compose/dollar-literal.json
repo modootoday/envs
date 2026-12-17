@@ -1,0 +1,18 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L170 @v2.18.0: interpolation is a later stage",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "${B:-x}"
+  ],
+  [
+   "C",
+   "$$D"
+  ]
+ ],
+ "findings": []
+}

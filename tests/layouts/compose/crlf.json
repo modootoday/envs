@@ -1,0 +1,23 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L163-169, L290-296 @v2.18.0: CR trimmed as space",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "x"
+  ],
+  [
+   "C",
+   "y"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0"
+}

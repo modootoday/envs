@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L51-53 @v2.18.0: key cannot contain a space",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "verified": "compose-go v2.18.0",
+ "error": [
+  1,
+  "invalid-key"
+ ]
+}

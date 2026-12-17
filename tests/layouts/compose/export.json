@@ -1,0 +1,35 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L20, L105-109 @v2.18.0: ^export\\s+ then isSpace trimmed",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0",
+ "entries": [
+  [
+   "A",
+   1,
+   1,
+   "bare",
+   true
+  ],
+  [
+   "B",
+   2,
+   2,
+   "bare",
+   true
+  ]
+ ]
+}

@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L105-109, L48-50 @v2.18.0: export prefix removed, key empty",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "verified": "compose-go v2.18.0",
+ "error": [
+  1,
+  "empty-key"
+ ]
+}

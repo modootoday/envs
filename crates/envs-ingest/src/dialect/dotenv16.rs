@@ -319,6 +319,7 @@ fn entry(folded: &Folded, src: &[u8], index: &LineIndex, m: &Match) -> Entry {
         key: folded.string(m.key.clone()),
         value,
         quote: m.quote,
+        concatenated: false,
         exported: m.exported,
         lines: LineSpan {
             first: index.line_of(first_byte),

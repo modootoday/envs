@@ -1,0 +1,15 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L207-239 @v262.2; src/basic/escape.h SHELL_NEED_ESCAPE",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "a\"b\\c$d`e\\nf"
+  ]
+ ],
+ "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port"
+}

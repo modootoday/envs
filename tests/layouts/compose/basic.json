@@ -1,0 +1,35 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L33-79, L160-172 @v2.18.0: unquoted value read to the line break",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "two"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0",
+ "entries": [
+  [
+   "A",
+   1,
+   1,
+   "bare",
+   false
+  ],
+  [
+   "B",
+   2,
+   2,
+   "bare",
+   false
+  ]
+ ]
+}

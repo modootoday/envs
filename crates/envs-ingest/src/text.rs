@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Which byte sequences end a line, as one dialect sees them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +54,19 @@ pub(crate) fn secret_string(chars: &[char]) -> Zeroizing<String> {
     let mut out = Zeroizing::new(String::with_capacity(bytes));
     out.extend(chars.iter());
     out
+}
+
+/// Takes bytes built from valid UTF-8 pieces into a string without copying them.
+pub(crate) fn secret_utf8(bytes: Vec<u8>) -> Zeroizing<String> {
+    match String::from_utf8(bytes) {
+        Ok(s) => Zeroizing::new(s),
+        Err(e) => {
+            let mut bytes = e.into_bytes();
+            let lossy = Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned());
+            bytes.zeroize();
+            lossy
+        }
+    }
 }
 
 /// Text after CR folding (CRLF and lone CR read as LF), with each char's source byte offset.

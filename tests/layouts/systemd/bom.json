@@ -1,0 +1,20 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L60-80 @v262.2, src/basic/env-util.c L31-58: U+FEFF is key text, the name is dropped",
+ "ok": false,
+ "values": [
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [
+  [
+   1,
+   "invalid-key"
+  ]
+ ],
+ "verified": "systemd v262.2 env-file.c, C port"
+}

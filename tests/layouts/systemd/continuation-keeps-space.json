@@ -1,0 +1,24 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L162-193 @v262.2: the escape resets the chomp mark",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1   2"
+  ]
+ ],
+ "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port",
+ "entries": [
+  [
+   "A",
+   1,
+   2,
+   "bare",
+   false
+  ]
+ ]
+}

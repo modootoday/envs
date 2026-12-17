@@ -62,9 +62,15 @@ fn expected_findings(expected: &Json) -> Vec<(i64, String)> {
 /// Compares one input; returns a description of each mismatch.
 fn check(dialect: Dialect, name: &str, input: &[u8], expected: &Json) -> Vec<String> {
     let mut problems = Vec::new();
-    let doc = match dialect.parse(input) {
-        Ok(doc) => doc,
-        Err(e) => return vec![format!("{name}: refused: {e}")],
+    let refusal = expected.get("error").map(|e| {
+        let e = e.arr();
+        format!("line {} refused: {}", e[0].num(), e[1].str())
+    });
+    let doc = match (dialect.parse(input), refusal) {
+        (Ok(doc), None) => doc,
+        (Err(e), Some(want)) if e.to_string() == want => return problems,
+        (Err(e), want) => return vec![format!("{name}: refused: {e}, expected {want:?}")],
+        (Ok(_), Some(want)) => return vec![format!("{name}: accepted, expected {want}")],
     };
     if dialect.print(&doc).as_slice() != input {
         problems.push(format!("{name}: print(parse(b)) != b"));
@@ -191,6 +197,79 @@ fn node_parseenv_matches_util_parse_env() {
 #[test]
 fn envs0_matches_the_0x_reader() {
     assert!(run_cases(Dialect::Envs0) >= 40);
+}
+
+#[test]
+fn compose_matches_compose_go() {
+    assert!(run_cases(Dialect::Compose) >= 40);
+}
+
+#[test]
+fn compose_raw_matches_kvfile() {
+    assert!(run_cases(Dialect::ComposeRaw) >= 40);
+}
+
+/// bufio.Scanner holds at most 64 KiB, line break included; a longer line fails the read.
+#[test]
+fn compose_raw_refuses_a_line_the_scanner_cannot_hold() {
+    let line = |len: usize| format!("B=1\nA={}\n", "x".repeat(len - 2));
+    let fits = Dialect::ComposeRaw
+        .parse(line(65_535).as_bytes())
+        .expect("fits");
+    assert_eq!(fits.get("A").map(|e| e.value().len()), Some(65_533));
+    let refused = Dialect::ComposeRaw.parse(line(65_536).as_bytes());
+    assert_eq!(
+        refused.map(|_| ()),
+        Err(envs_ingest::ParseError::Refused {
+            line: 2,
+            code: FindingCode::LineTooLong
+        })
+    );
+}
+
+/// systemd keeps an assignment only when `key=value` fits the smallest `ARG_MAX`, NUL included.
+#[test]
+fn systemd_refuses_an_assignment_past_the_smallest_arg_max() {
+    let text = |len: usize| format!("B=1\nA={}\n", "x".repeat(len - 2));
+    let fits = Dialect::Systemd
+        .parse(text(131_071).as_bytes())
+        .expect("fits");
+    assert_eq!(fits.get("A").map(|e| e.value().len()), Some(131_069));
+    let refused = Dialect::Systemd.parse(text(131_072).as_bytes());
+    assert_eq!(
+        refused.map(|_| ()),
+        Err(envs_ingest::ParseError::Refused {
+            line: 2,
+            code: FindingCode::AssignmentTooLong
+        })
+    );
+}
+
+/// `read_full_stream` fails a file well past 64 MiB; the band just past it is unconfirmed.
+#[test]
+fn systemd_refuses_a_file_read_full_stream_cannot_load() {
+    let limit = 64 * 1024 * 1024 - 1;
+    for (len, code) in [
+        (limit + 1, FindingCode::Unconfirmed),
+        (limit + 64 * 1024 + 1, FindingCode::FileTooLarge),
+    ] {
+        let text = format!("#{}", "x".repeat(len - 1));
+        assert_eq!(
+            Dialect::Systemd.parse(text.as_bytes()).map(|_| ()),
+            Err(envs_ingest::ParseError::Refused { line: 1, code }),
+            "{len}"
+        );
+    }
+}
+
+#[test]
+fn direnv_dotenv_matches_direnv() {
+    assert!(run_cases(Dialect::DirenvDotenv) >= 40);
+}
+
+#[test]
+fn systemd_matches_env_file_c() {
+    assert!(run_cases(Dialect::Systemd) >= 40);
 }
 
 #[test]

@@ -1,0 +1,15 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L198-205 @v2.18.0: single-quoted values are final",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "$B ${C:-d} $$"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0"
+}

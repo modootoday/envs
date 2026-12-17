@@ -1,0 +1,20 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L141-148 @v2.18.0",
+ "ok": false,
+ "values": [
+  [
+   "B",
+   "1"
+  ]
+ ],
+ "findings": [
+  [
+   2,
+   "inherited-key"
+  ]
+ ],
+ "verified": "compose-go v2.18.0"
+}

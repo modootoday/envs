@@ -7,6 +7,17 @@ use std::fs;
 use common::corpus_dir;
 use envs_ingest::{Dialect, Document, EditError, FindingCode, QuoteStyle};
 
+/// The dialects of JavaScript readers, which drop the reserved key.
+const JS: [Dialect; 3] = [Dialect::Dotenv16, Dialect::NodeParseEnv, Dialect::Envs0];
+
+/// The dialects whose reference ends a line at a lone CR.
+const LONE_CR: [Dialect; 4] = [
+    Dialect::Dotenv16,
+    Dialect::Envs0,
+    Dialect::DirenvDotenv,
+    Dialect::Systemd,
+];
+
 fn doc(dialect: Dialect, text: &str) -> Document {
     dialect.parse(text.as_bytes()).expect("parse")
 }
@@ -17,7 +28,15 @@ fn printed(d: &Document) -> String {
 
 #[test]
 fn set_keeps_quote_style_comments_and_export() {
-    for dialect in Dialect::ALL {
+    // Compose raw has no export prefix, and systemd drops the line as an invalid name.
+    let dialects = [
+        Dialect::Dotenv16,
+        Dialect::NodeParseEnv,
+        Dialect::Envs0,
+        Dialect::Compose,
+        Dialect::DirenvDotenv,
+    ];
+    for dialect in dialects {
         let mut d = doc(dialect, "# head\nexport A='old' # keep\nB=\"x\"\n");
         d.set("A", "new").expect("set");
         assert_eq!(
@@ -76,7 +95,7 @@ fn set_appends_with_the_file_line_ending() {
 
 #[test]
 fn set_appends_with_the_dominant_line_ending_including_lone_cr() {
-    for dialect in [Dialect::Dotenv16, Dialect::Envs0] {
+    for dialect in LONE_CR {
         let mut d = doc(dialect, "A=1\rB=2\r");
         d.set("NEW", "v").expect("append");
         assert_eq!(printed(&d), "A=1\rB=2\rNEW=v\r", "{dialect:?}");
@@ -106,7 +125,7 @@ fn append_after_a_dangling_separator_is_unstable() {
 
 #[test]
 fn reserved_key_is_neither_stored_nor_written() {
-    for dialect in Dialect::ALL {
+    for dialect in JS {
         let text = "__proto__=1\nA=2\nexport __proto__=3\n";
         let mut d = doc(dialect, text);
         assert_eq!(printed(&d), text, "{dialect:?}");
@@ -198,6 +217,91 @@ fn debug_output_never_shows_values() {
     assert!(!shown.contains("fake-secret-value"));
 }
 
+#[test]
+fn non_javascript_dialects_store_the_reserved_key_as_any_other() {
+    for dialect in [
+        Dialect::Compose,
+        Dialect::ComposeRaw,
+        Dialect::DirenvDotenv,
+        Dialect::Systemd,
+    ] {
+        let mut d = doc(dialect, "__proto__=1\nA=2\n");
+        assert_eq!(d.get("__proto__").map(|e| e.value().as_str()), Some("1"));
+        assert!(codes(&d).is_empty(), "{dialect:?}");
+        d.set("__proto__", "3").expect("set");
+        assert_eq!(printed(&d), "__proto__=3\nA=2\n", "{dialect:?}");
+        assert_eq!(d.remove("__proto__"), Ok(true), "{dialect:?}");
+        assert_eq!(printed(&d), "A=2\n", "{dialect:?}");
+    }
+}
+
+#[test]
+fn systemd_rewrites_a_joined_value_whole_with_a_finding() {
+    let mut d = doc(Dialect::Systemd, "A=\"a\" 'b'c  \nB=2\n");
+    assert_eq!(d.get("A").map(|e| e.value().as_str()), Some("abc"));
+    assert_eq!(
+        d.get("A").map(envs_ingest::Entry::quote),
+        Some(QuoteStyle::Double)
+    );
+    d.set("A", "new").expect("set");
+    assert_eq!(printed(&d), "A=new  \nB=2\n");
+    assert_eq!(codes(&d), [(1, FindingCode::QuoteStyleChanged)]);
+    let mut d = doc(Dialect::Systemd, "A='a'\"b\"\n");
+    d.set("A", "l1\nl2").expect("set");
+    assert_eq!(printed(&d), "A='l1\nl2'\n");
+    assert_eq!(codes(&d), [(1, FindingCode::QuoteStyleChanged)]);
+}
+
+fn codes(d: &Document) -> Vec<(u32, FindingCode)> {
+    d.findings().iter().map(|f| (f.line, f.code)).collect()
+}
+
+#[test]
+fn compose_keeps_a_dollar_literal_in_single_quotes() {
+    let mut d = doc(Dialect::Compose, "A=plain\n");
+    d.set("A", "a$b").expect("set");
+    assert_eq!(printed(&d), "A=\x27a$b\x27\n");
+    assert_eq!(codes(&d), [(1, FindingCode::QuoteStyleChanged)]);
+
+    let mut d = doc(Dialect::Compose, "A=\"x\" # c\n");
+    d.set("A", "l1\nl2").expect("set");
+    assert_eq!(printed(&d), "A=\"l1\\nl2\" # c\n");
+    assert_eq!(d.set("A", "$x"), Ok(()));
+    assert_eq!(
+        d.get("A").map(envs_ingest::Entry::quote),
+        Some(QuoteStyle::Single)
+    );
+}
+
+#[test]
+fn compose_raw_writes_values_verbatim() {
+    let mut d = doc(Dialect::ComposeRaw, "A=1\n");
+    d.set("A", " two words # \"q\" ").expect("set");
+    assert_eq!(printed(&d), "A= two words # \"q\" \n");
+    assert_eq!(d.set("A", "a\nb"), Err(EditError::Unrepresentable));
+    assert_eq!(d.set("A B", "x"), Err(EditError::InvalidKey));
+}
+
+#[test]
+fn direnv_quotes_what_the_line_pattern_cannot_hold_bare() {
+    let mut d = doc(Dialect::DirenvDotenv, "export A=plain # c\n");
+    d.set("A", "a b").expect("set");
+    assert_eq!(printed(&d), "export A=\x27a b\x27 # c\n");
+    assert_eq!(codes(&d), [(1, FindingCode::QuoteStyleChanged)]);
+}
+
+#[test]
+fn systemd_escapes_backslashes_and_keeps_dropped_lines() {
+    let mut d = doc(Dialect::Systemd, "export B=1\nA=plain\n");
+    assert_eq!(codes(&d), [(1, FindingCode::InvalidKey)]);
+    d.set("A", "back\\slash").expect("set");
+    assert_eq!(printed(&d), "export B=1\nA=back\\\\slash\n");
+    d.set("A", "l1\nl2").expect("set");
+    assert_eq!(printed(&d), "export B=1\nA=\x27l1\nl2\x27\n");
+    assert_eq!(d.remove("A"), Ok(true));
+    assert_eq!(printed(&d), "export B=1\n");
+}
+
 const NEW_VALUES: [&str; 8] = [
     "new",
     "",
@@ -221,7 +325,10 @@ fn corpus_edits_round_trip() {
                 continue;
             }
             let bytes = fs::read(&path).expect("input");
-            let base = dialect.parse(&bytes).expect("parse");
+            // A refused case has nothing to edit.
+            let Ok(base) = dialect.parse(&bytes) else {
+                continue;
+            };
             let keys: Vec<String> = base.resolved().iter().map(|e| e.key().to_owned()).collect();
             for key in &keys {
                 for value in NEW_VALUES {

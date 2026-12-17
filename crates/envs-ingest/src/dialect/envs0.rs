@@ -102,6 +102,7 @@ pub(super) fn parse(text: &str) -> Document {
             key: key_chars.iter().collect(),
             value: scan.value,
             quote: scan.quote,
+            concatenated: false,
             exported,
             lines: LineSpan {
                 first: line,

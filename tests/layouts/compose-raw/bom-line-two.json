@@ -1,0 +1,19 @@
+{
+ "dialect": "compose-raw",
+ "reference": "docker/cli@v29.10.2 kvfile, docker/compose@v5.8.1 raw format",
+ "derived": "hand",
+ "notes": "pkg/kvfile/kvfile.go L90-96 @v29.10.2: only line 1 loses a BOM, and U+FEFF is not space",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "\ufeffB",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "verified": "docker/cli v29.10.2 kvfile"
+}

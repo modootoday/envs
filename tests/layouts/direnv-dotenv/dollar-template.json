@@ -1,0 +1,18 @@
+{
+ "dialect": "direnv-dotenv",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "pkg/dotenv/parse.go L166-168 @v2.38.2: expansion is a later stage",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "${B:-d}"
+  ],
+  [
+   "C",
+   "${D}"
+  ]
+ ],
+ "findings": []
+}

@@ -1,0 +1,15 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L66-86 @v262.2: = starts a key, no separator follows",
+ "ok": false,
+ "values": [],
+ "findings": [
+  [
+   1,
+   "skipped-line"
+  ]
+ ],
+ "verified": "systemd v262.2 env-file.c, C port"
+}

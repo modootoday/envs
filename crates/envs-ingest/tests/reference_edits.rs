@@ -1,6 +1,8 @@
 //! Edits checked by the reference readers: each scenario's edited bytes are stored under
-//! `tests/layouts/<dialect>/edits/`, and `generate.mjs` records how the reference reads them.
-//! Set `ENVS_WRITE_EDITS=1` to rewrite the stored bytes, then rerun the generator. Fake values.
+//! `tests/layouts/<dialect>/edits/`, with how the reference reads them: `generate.mjs` records
+//! that for the JavaScript readers, and the reference harness at the pinned tag named in each
+//! JSON for the others. Set `ENVS_WRITE_EDITS=1` to rewrite the stored bytes, then rerun the
+//! recorder. Fake values.
 
 mod common;
 
@@ -34,8 +36,34 @@ const SCENARIOS: [(&str, &str, Op); 16] = [
     ("remove-multiline", "A=\"l1\nl2\"\nB=2\n", Op::Remove("A")),
 ];
 
+/// Shapes only the strict dialects read in their own way: joined parts and repeated quotes.
+const STRICT_SCENARIOS: [(&str, &str, Op); 3] = [
+    ("set-joined", "A='a'b\nB=2\n", Op::Set("A", "new")),
+    (
+        "set-joined-quotes",
+        "A=\"a\" 'b'\nB=2\n",
+        Op::Set("A", "x y"),
+    ),
+    (
+        "set-repeated-quote",
+        "A='a' 'b'\nB=2\n",
+        Op::Set("A", "it's"),
+    ),
+];
+
+const STRICT: [Dialect; 4] = [
+    Dialect::Compose,
+    Dialect::ComposeRaw,
+    Dialect::DirenvDotenv,
+    Dialect::Systemd,
+];
+
+/// The edited bytes, or None when a strict dialect refuses the input or the edit is refused.
 fn edited(dialect: Dialect, input: &str, op: &Op) -> Option<Vec<u8>> {
-    let mut doc = dialect.parse(input.as_bytes()).expect("parse");
+    let Ok(mut doc) = dialect.parse(input.as_bytes()) else {
+        assert!(STRICT.contains(&dialect), "{dialect:?} refused {input:?}");
+        return None;
+    };
     let ok = match op {
         Op::Set(key, value) => doc.set(key, value).is_ok(),
         Op::Remove(key) => doc.remove(key) == Ok(true),
@@ -86,13 +114,16 @@ fn check(dialect: Dialect, name: &str, input: &str, op: &Op, bytes: &[u8], dir: 
     let theirs = reference_values(&expected);
     let reread = dialect.parse(bytes).expect("edited file parses");
     assert_eq!(values(&reread), theirs, "{dialect:?} {name}: values");
-    let mut ours: Vec<(i64, String)> = reread
-        .findings()
-        .iter()
-        .map(|f| (i64::from(f.line), f.code.name().to_owned()))
-        .collect();
-    ours.sort();
-    assert_eq!(ours, reference_findings(&expected), "{dialect:?} {name}");
+    // The harness reports values only; findings are recorded for the JavaScript readers.
+    if expected.get("findings").is_some() {
+        let mut ours: Vec<(i64, String)> = reread
+            .findings()
+            .iter()
+            .map(|f| (i64::from(f.line), f.code.name().to_owned()))
+            .collect();
+        ours.sort();
+        assert_eq!(ours, reference_findings(&expected), "{dialect:?} {name}");
+    }
     let (key, want) = match op {
         Op::Set(key, value) => (*key, Some(*value)),
         Op::Remove(key) => (*key, None),
@@ -103,6 +134,10 @@ fn check(dialect: Dialect, name: &str, input: &str, op: &Op, bytes: &[u8], dir: 
         .map(|(_, v)| v.as_str());
     assert_eq!(found, want, "{dialect:?} {name}: the reference reads {key}");
     let base = dialect.parse(input.as_bytes()).expect("parse");
+    if STRICT.contains(&dialect) {
+        let derived = expected.get("derived").map(Json::str);
+        assert_eq!(derived, Some("reference-harness"), "{dialect:?} {name}");
+    }
     let before: Vec<(String, String)> = values(&base)
         .into_iter()
         .filter(|(k, _)| k != key)
@@ -115,12 +150,18 @@ fn check(dialect: Dialect, name: &str, input: &str, op: &Op, bytes: &[u8], dir: 
 fn edits_read_back_in_the_reference_readers() {
     let write = std::env::var_os("ENVS_WRITE_EDITS").is_some();
     let mut checked = 0;
+    let mut strict = 0;
     for dialect in Dialect::ALL {
         let dir = corpus_dir().join(dialect.name()).join("edits");
         if write {
             fs::create_dir_all(&dir).expect("edits directory");
         }
-        for (name, input, op) in &SCENARIOS {
+        let extra: &[(&str, &str, Op)] = if STRICT.contains(&dialect) {
+            &STRICT_SCENARIOS
+        } else {
+            &[]
+        };
+        for (name, input, op) in SCENARIOS.iter().chain(extra) {
             let path = dir.join(format!("{name}.env"));
             let Some(bytes) = edited(dialect, input, op) else {
                 if write {
@@ -137,7 +178,12 @@ fn edits_read_back_in_the_reference_readers() {
             assert_eq!(bytes, stored, "{dialect:?} {name}: edit output changed");
             check(dialect, name, input, op, &bytes, &dir);
             checked += 1;
+            strict += usize::from(STRICT.contains(&dialect));
         }
     }
-    assert!(write || checked >= 40, "only {checked} reference edits");
+    assert!(write || checked >= 80, "only {checked} reference edits");
+    assert!(
+        write || strict >= 40,
+        "only {strict} strict reference edits"
+    );
 }
