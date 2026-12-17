@@ -328,28 +328,43 @@ impl TrustStore {
         self.write(&record)
     }
 
-    /// Undoes what creating a catalog at path `key` did to the store, after that catalog file
-    /// failed and is gone: removes each record absent from `before` that names `key`, and
-    /// gives `key` back to each record of `before` that lost it. Nothing else changes.
+    /// Undoes what creating the catalog `genesis_hash` did to the store, after its file failed:
+    /// removes its record, unless `before` already held it, and gives each of its paths back to
+    /// the records of `before` that the create took it from. Nothing else changes.
     ///
     /// # Errors
     /// On any I/O or record failure.
-    pub(crate) fn undo_create(&self, before: &[TrustRecord], key: &str) -> Result<(), StoreError> {
+    pub(crate) fn undo_create(
+        &self,
+        before: &[TrustRecord],
+        genesis_hash: &Hash,
+    ) -> Result<(), StoreError> {
+        if before.iter().any(|b| b.genesis_hash == *genesis_hash) {
+            return Ok(());
+        }
         let _lock = self.lock()?;
-        let names = |r: &TrustRecord| r.paths.iter().any(|p| p == key);
+        let Some(created) = self.load(genesis_hash)? else {
+            return Ok(());
+        };
         for mut record in self.all()? {
-            match before
+            let Some(old) = before
                 .iter()
                 .find(|b| b.genesis_hash == record.genesis_hash)
-            {
-                None if names(&record) => fs::remove_file(self.file_of(&record.genesis_hash))?,
-                Some(old) if names(old) && !names(&record) => {
-                    record.paths.push(key.to_owned());
-                    self.write(&record)?;
-                }
-                _ => {}
+            else {
+                continue;
+            };
+            let lost: Vec<String> = created
+                .paths
+                .iter()
+                .filter(|p| old.paths.contains(p) && !record.paths.contains(p))
+                .cloned()
+                .collect();
+            if !lost.is_empty() {
+                record.paths.extend(lost);
+                self.write(&record)?;
             }
         }
+        fs::remove_file(self.file_of(genesis_hash))?;
         platform::sync_dir(&self.dir)?;
         Ok(())
     }

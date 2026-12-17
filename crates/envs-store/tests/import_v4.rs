@@ -482,6 +482,125 @@ fn schemas_outside_1_to_4_and_foreign_schema_rows_are_refused() {
 }
 
 #[test]
+fn virtual_tables_and_hidden_columns_are_refused_under_allowed_names() {
+    let kek = kek();
+    for change in [
+        "DROP TABLE watch_targets; CREATE VIRTUAL TABLE watch_targets USING fts5(a)",
+        "ALTER TABLE releases ADD COLUMN g TEXT AS (upper(note))",
+        "ALTER TABLE releases ADD COLUMN g TEXT AS (upper(note)) VIRTUAL",
+    ] {
+        let t = Temp::new("import-vtab");
+        let src = t.path("catalog.db");
+        standard(&src);
+        Connection::open(&src)
+            .unwrap()
+            .execute_batch(change)
+            .unwrap();
+        assert!(
+            matches!(
+                dry(&src, V4Unlock::Kek(&kek), &mut accept),
+                Err(ImportError::Source(_))
+            ),
+            "{change}"
+        );
+    }
+}
+
+#[test]
+fn only_regular_files_up_to_the_size_cap_are_read() {
+    let kek = kek();
+    let t = Temp::new("import-regular");
+    let src = t.path("catalog.db");
+    standard(&src);
+    let wal = wal_of(&src);
+    std::fs::create_dir(&wal).unwrap();
+    assert!(matches!(
+        dry(&src, V4Unlock::Kek(&kek), &mut accept),
+        Err(ImportError::Source(_))
+    ));
+    std::fs::remove_dir(&wal).unwrap();
+    // A sparse file: its length is past the cap without writing the bytes.
+    let big = std::fs::File::create(&wal).unwrap();
+    big.set_len(256 * 1024 * 1024 + 1).unwrap();
+    drop(big);
+    assert!(matches!(
+        dry(&src, V4Unlock::Kek(&kek), &mut accept),
+        Err(ImportError::Source(_))
+    ));
+    std::fs::remove_file(&wal).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/dev/zero", &wal).unwrap();
+        assert!(matches!(
+            dry(&src, V4Unlock::Kek(&kek), &mut accept),
+            Err(ImportError::Source(_))
+        ));
+        std::fs::remove_file(&wal).unwrap();
+    }
+    assert!(matches!(
+        dry(&t.dir, V4Unlock::Kek(&kek), &mut accept),
+        Err(ImportError::Source(_))
+    ));
+    assert!(dry(&src, V4Unlock::Kek(&kek), &mut accept).is_ok());
+}
+
+#[test]
+fn a_file_put_at_the_target_during_the_confirmation_survives() {
+    let t = Temp::new("import-race");
+    let src = t.path("catalog.db");
+    standard(&src);
+    let out = t.path("v5.db");
+    let id = ident();
+    let kek = kek();
+    let result = import_v4(
+        &src,
+        ImportOptions {
+            unlock: V4Unlock::Kek(&kek),
+            identity: &id,
+            label: "importer",
+            recovery_codes: 1,
+            target: Target::Write {
+                path: &out,
+                trust: t.trust("trust"),
+            },
+        },
+        &mut |_: &mut Plan| {
+            std::fs::write(&out, b"someone else").unwrap();
+            true
+        },
+    );
+    assert!(matches!(result, Err(ImportError::Store(_))));
+    assert_eq!(std::fs::read(&out).unwrap(), b"someone else");
+    assert_eq!(t.trust("trust").all().unwrap().len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_scratch_directories_are_swept() {
+    let temp = std::env::temp_dir();
+    let tag = |b: u8| format!("envs-import-v4-{}", hex::lower(&[b; 12]));
+    let stale = temp.join(tag(0xa5));
+    let fresh = temp.join(tag(0x5a));
+    for dir in [&stale, &fresh] {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir(dir).unwrap();
+    }
+    let old = std::time::SystemTime::now() - std::time::Duration::from_hours(48);
+    std::fs::File::open(&stale)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let t = Temp::new("import-sweep");
+    let src = t.path("catalog.db");
+    standard(&src);
+    let kek = kek();
+    dry(&src, V4Unlock::Kek(&kek), &mut accept).unwrap();
+    assert!(!stale.exists());
+    assert!(fresh.exists());
+    std::fs::remove_dir(&fresh).unwrap();
+}
+
+#[test]
 fn bad_items_are_skipped_and_reported_and_the_import_goes_on() {
     let t = Temp::new("import-skips");
     let src = t.path("catalog.db");
@@ -682,4 +801,60 @@ fn default_set_names_follow_section_12() {
     assert_eq!(names[3], "b".repeat(63));
     assert_eq!(names[4], format!("{}-2", "b".repeat(61)));
     assert_eq!(plan.collisions.len(), 3);
+}
+
+/// Sources whose default names all collide, on one base and on one cut stem of 63 characters.
+const COLLIDING: usize = if cfg!(debug_assertions) { 4000 } else { 16000 };
+/// A loose bound for loaded CI machines; the scanning version took 179 s for 16000 sources.
+const BOUND: std::time::Duration = std::time::Duration::from_secs(20);
+
+#[test]
+fn colliding_sources_and_many_releases_stay_linear() {
+    let t = Temp::new("import-perf");
+    let src = t.path("catalog.db");
+    let v = V4::new(&src, 4);
+    v.conn.execute_batch("BEGIN").unwrap();
+    let long = "b".repeat(70);
+    for i in 0..COLLIDING {
+        // Every alias maps to the default name x, or to 63 b characters.
+        let alias = if i % 2 == 0 {
+            format!(
+                "{}x",
+                char::from_u32(0x100 + u32::try_from(i).unwrap()).unwrap()
+            )
+        } else {
+            format!("{long}{i}")
+        };
+        v.source(&format!("s{i}"), &alias);
+        v.release(&format!("r{i}"), "2025-01-01T00:00:00.000Z");
+    }
+    v.pointer("r0");
+    for i in 1..COLLIDING / 8 {
+        v.item(&format!("s{i}"), &format!("r{i}"), "KEY", b"v");
+        v.item(&format!("s{i}"), "r0", "KEY", b"w");
+    }
+    v.conn.execute_batch("COMMIT").unwrap();
+    drop(v);
+    let kek = kek();
+
+    let started = std::time::Instant::now();
+    let mut names = Vec::new();
+    let refused = dry(&src, V4Unlock::Kek(&kek), &mut |p: &mut Plan| {
+        names = p.sets.iter().map(|s| s.set_name.clone()).collect();
+        false
+    });
+    let planned = started.elapsed();
+    assert!(matches!(refused, Err(ImportError::Refused)));
+    let distinct: std::collections::HashSet<&String> = names.iter().collect();
+    assert_eq!(distinct.len(), COLLIDING);
+    assert!(names.iter().all(|n| n.len() <= 63));
+    assert!(planned < BOUND, "plan took {planned:?}");
+
+    let started = std::time::Instant::now();
+    let report = dry(&src, V4Unlock::Kek(&kek), &mut accept).unwrap();
+    let written = started.elapsed();
+    assert_eq!(report.sets.len(), COLLIDING);
+    assert!(report.sets.iter().all(|s| s.v4 == s.v5));
+    assert!(written < BOUND * 3, "dry run took {written:?}");
+    println!("plan {planned:?}, dry run {written:?} for {COLLIDING} sources");
 }

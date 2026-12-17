@@ -33,13 +33,19 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   its WAL, an allow-listed schema, unlock by `ENVS_KEK` or a 0.x recovery code, bad items
   skipped and reported, releases and pointer confirmed by the user, fresh recovery codes, and
   per-source counts and digests computed on both sides. `envs import v4 <catalog.db> --dry-run`
-  runs it without writing; writing waits for identity files. A failed write removes the partial
-  catalog and the trust record changes it made, so a retry at the same path works.
+  runs it without writing; writing waits for identity files. A failed write removes the catalog
+  it created (never a file someone else put at the path) and the trust record changes it made,
+  so a retry at the same path works. Time stays linear in the number of sources, releases and
+  items. The copy lives in a private `envs-import-v4-<random>` directory under the system
+  temporary directory, removed when the import ends; one left by a killed import holds the
+  version 4 file as it was (secret values still encrypted) and is removed by the next import
+  once it is a day old.
 - Format section 12 clarified: the section 8 WAL refusal is for version 5 catalogs only (the
   copied `-wal` is applied, a `-journal` file is ignored, and the importer should ask the user to
   stop every 0.x writer first); the origin `release` is the position in the confirmed order,
   from 1; retired sources are imported; items with an unknown source or release, duplicates and
-  malformed rows are also skipped and reported.
+  malformed rows are also skipped and reported; only regular files of at most 256 MiB are read;
+  virtual tables and hidden or generated columns are refused under every allowed name.
 
 ### Known limitations
 

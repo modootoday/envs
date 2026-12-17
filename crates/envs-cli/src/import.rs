@@ -6,11 +6,13 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use envs_crypto::hex;
 use envs_crypto::identity::Identity;
 use envs_crypto::v4::{Unlock, decode_kek};
+use envs_crypto::{Key32, hex};
 use envs_store::import_v4::{Digest, ImportError, ImportOptions, Plan, Report, Target, import_v4};
 use zeroize::Zeroizing;
+
+use crate::args::Kek;
 
 pub const USAGE: &str = "Usage: envs import v4 <catalog.db> --dry-run [--set <alias>=<set name>]...\n\n\
 Unlock with ENVS_KEK in the environment, or type a version 4 recovery code when asked.\n";
@@ -78,9 +80,9 @@ pub fn show_plan(plan: &Plan, err: &mut impl Write) -> std::io::Result<()> {
     for set in &plan.sets {
         writeln!(
             err,
-            "  \"{}\" -> {}  ({} keys at the pointer, {} items)",
+            "  \"{}\" -> \"{}\"  ({} keys at the pointer, {} items)",
             set.alias.escape_debug(),
-            set.set_name,
+            set.set_name.escape_debug(),
             set.keys_at_pointer,
             set.items
         )?;
@@ -88,8 +90,9 @@ pub fn show_plan(plan: &Plan, err: &mut impl Write) -> std::io::Result<()> {
     for (alias, name) in &plan.collisions {
         writeln!(
             err,
-            "  note: the default name of \"{}\" collided; it becomes {name}",
-            alias.escape_debug()
+            "  note: the default name of \"{}\" collided; it becomes \"{}\"",
+            alias.escape_debug(),
+            name.escape_debug()
         )?;
     }
     writeln!(
@@ -159,8 +162,8 @@ pub fn show_report(report: &Report, out: &mut impl Write) -> std::io::Result<()>
     for set in &report.sets {
         writeln!(
             out,
-            "set {} from \"{}\"",
-            set.set_name,
+            "set \"{}\" from \"{}\"",
+            set.set_name.escape_debug(),
             set.alias.escape_debug()
         )?;
         digest_line(out, "current", set.v4.current, set.v5.current)?;
@@ -170,9 +173,56 @@ pub fn show_report(report: &Report, out: &mut impl Write) -> std::io::Result<()>
     Ok(())
 }
 
+/// What opens the version 4 file: `ENVS_KEK`, or a recovery code read from `input`.
+enum Secret {
+    Kek(Key32),
+    Code(Zeroizing<String>),
+}
+
+fn unlock_secret(
+    kek: &Kek,
+    stdin_terminal: bool,
+    input: &mut impl BufRead,
+    err: &mut impl Write,
+) -> Result<Secret, ExitCode> {
+    let text = match kek {
+        Kek::Text(text) if !text.is_empty() => text.as_str(),
+        Kek::Unset | Kek::Text(_) => "",
+        Kek::NotUnicode => {
+            let _ = writeln!(
+                err,
+                "envs: ENVS_KEK is not UTF-8; set it to standard base64"
+            );
+            return Err(ExitCode::from(2));
+        }
+    };
+    if !text.is_empty() {
+        return decode_kek(text).map(Secret::Kek).map_err(|e| {
+            let _ = writeln!(err, "envs: {e}");
+            ExitCode::from(2)
+        });
+    }
+    if stdin_terminal {
+        // Prompt handling without echo arrives with key providers.
+        let _ = writeln!(err, "envs: warning: the recovery code you type is visible.");
+    }
+    let _ = write!(
+        err,
+        "ENVS_KEK is not set. Recovery code of the version 4 catalog (shown as typed): "
+    );
+    let _ = err.flush();
+    match read_answer(input) {
+        Some(code) if !code.is_empty() => Ok(Secret::Code(code)),
+        _ => {
+            let _ = writeln!(err, "\nenvs: no recovery code was given");
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
 pub fn run(
     args: impl Iterator<Item = String>,
-    kek: Option<&str>,
+    kek: &Kek,
     stdin_terminal: bool,
     input: &mut impl BufRead,
     out: &mut impl Write,
@@ -193,34 +243,13 @@ pub fn run(
         err,
         "envs: stop every envs 0.x process that may write this catalog; it is copied without a lock."
     );
-    let kek = match kek.filter(|k| !k.is_empty()).map(decode_kek).transpose() {
-        Ok(kek) => kek,
-        Err(e) => {
-            let _ = writeln!(err, "envs: {e}");
-            return ExitCode::from(2);
-        }
+    let secret = match unlock_secret(kek, stdin_terminal, input, err) {
+        Ok(secret) => secret,
+        Err(code) => return code,
     };
-    let code;
-    let unlock = if let Some(kek) = &kek {
-        Unlock::Kek(kek)
-    } else {
-        if stdin_terminal {
-            // Prompt handling without echo arrives with key providers.
-            let _ = writeln!(err, "envs: warning: the recovery code you type is visible.");
-        }
-        let _ = write!(
-            err,
-            "ENVS_KEK is not set. Recovery code of the version 4 catalog (shown as typed): "
-        );
-        let _ = err.flush();
-        code = read_answer(input);
-        match code.as_deref() {
-            Some(c) if !c.is_empty() => Unlock::Recovery(c),
-            _ => {
-                let _ = writeln!(err, "\nenvs: no recovery code was given");
-                return ExitCode::from(2);
-            }
-        }
+    let unlock = match &secret {
+        Secret::Kek(kek) => Unlock::Kek(kek),
+        Secret::Code(code) => Unlock::Recovery(code),
     };
     let identity = match Identity::generate() {
         Ok(identity) => identity,
@@ -314,7 +343,7 @@ mod tests {
             sets: vec![SetMapping {
                 source_id: "s".to_owned(),
                 alias: "evil\u{1b}[2J".to_owned(),
-                set_name: "evil-2j".to_owned(),
+                set_name: "named\u{1b}[2J by --set".to_owned(),
                 keys_at_pointer: 1,
                 items: 2,
             }],

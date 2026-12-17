@@ -10,14 +10,14 @@ mod source;
 mod tests;
 mod write;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::Path;
 
-use envs_core::op::Hash;
+use envs_core::op::{Hash, Uuid};
 use envs_crypto::identity::Identity;
 use envs_crypto::v4::Unlock as V4Unlock;
-use envs_crypto::{CryptoError, hex};
+use envs_crypto::{CryptoError, Key32, hex};
 use zeroize::Zeroizing;
 
 pub use digest::{Digest, Digests};
@@ -25,9 +25,11 @@ pub use plan::{Confirm, Plan, Release, SetMapping, default_set_name};
 
 use crate::error::StoreError;
 use crate::keys::{Keys, Unlock};
+use crate::platform;
 use crate::replay;
+use crate::replay::state::SecretRec;
 use crate::session::Session;
-use crate::trust::{TrustRecord, TrustStore, path_key};
+use crate::trust::{TrustRecord, TrustStore};
 
 /// Why an item was skipped. The import goes on without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +98,11 @@ pub enum ImportError {
     Plan(&'static str),
     /// The written catalog does not read back as the version 4 side.
     Verify(&'static str),
+    /// `error` stopped the write, and removing what it had written then failed too.
+    Cleanup {
+        error: Box<ImportError>,
+        cleanup: StoreError,
+    },
 }
 
 impl fmt::Display for ImportError {
@@ -117,6 +124,10 @@ impl fmt::Display for ImportError {
             Self::Refused => f.write_str("the import was not confirmed; nothing was written"),
             Self::Plan(what) => write!(f, "the import plan is refused: {what}"),
             Self::Verify(what) => write!(f, "the imported catalog failed its check: {what}"),
+            Self::Cleanup { error, cleanup } => write!(
+                f,
+                "{error}; removing the partial catalog or its trust record also failed: {cleanup}"
+            ),
         }
     }
 }
@@ -221,7 +232,18 @@ fn build_plan(
     let (names, collisions) = plan::set_names(sources);
     let pointer_index =
         stored_pointer.and_then(|id| releases.iter().position(|r| r.revision_id == id));
-    let at_pointer = |v: &BTreeMap<usize, _>| pointer_index.is_some_and(|p| v.contains_key(&p));
+    let mut keys_at_pointer = vec![0usize; sources.len()];
+    let mut items_of_source = vec![0usize; sources.len()];
+    let mut items_of_release = vec![0usize; releases.len()];
+    for ((si, _), versions) in opened {
+        items_of_source[*si] += versions.len();
+        if pointer_index.is_some_and(|p| versions.contains_key(&p)) {
+            keys_at_pointer[*si] += 1;
+        }
+        for ri in versions.keys() {
+            items_of_release[*ri] += 1;
+        }
+    }
     Plan {
         file_sha256: src.file_sha256,
         schema_version: src.schema_version,
@@ -232,15 +254,8 @@ fn build_plan(
                 source_id: s.source_id.clone(),
                 alias: s.alias.clone(),
                 set_name: names[si].clone(),
-                keys_at_pointer: opened
-                    .iter()
-                    .filter(|((i, _), v)| *i == si && at_pointer(v))
-                    .count(),
-                items: opened
-                    .iter()
-                    .filter(|((i, _), _)| *i == si)
-                    .map(|(_, v)| v.len())
-                    .sum(),
+                keys_at_pointer: keys_at_pointer[si],
+                items: items_of_source[si],
             })
             .collect(),
         collisions,
@@ -249,7 +264,7 @@ fn build_plan(
             .map(|ri| Release {
                 revision_id: releases[ri].revision_id.clone(),
                 created_at: releases[ri].created_at.clone(),
-                items: opened.values().filter(|v| v.contains_key(&ri)).count(),
+                items: items_of_release[ri],
             })
             .collect(),
         pointer: pointer_index.map(|i| releases[i].revision_id.clone()),
@@ -319,6 +334,7 @@ pub fn import_v4(
             "at least one fresh recovery code is issued",
         ));
     }
+    // Checked again by the exclusive create, which also covers a file made meanwhile.
     if let Target::Write { path, .. } = &options.target
         && std::fs::symlink_metadata(path).is_ok()
     {
@@ -347,6 +363,10 @@ pub fn import_v4(
     }
     let confirmed = plan::check(&plan, &sources, &releases)?;
     let (v4_digests, prepared) = prepare(&opened, &confirmed, &src.file_sha256);
+    let v4_digests: Vec<Digests> = v4_digests
+        .into_iter()
+        .map(digest::Collector::finish)
+        .collect();
 
     let dry_run = matches!(options.target, Target::DryRun);
     let (path, trust) = match options.target {
@@ -356,25 +376,15 @@ pub fn import_v4(
         ),
         Target::Write { path, trust } => (path.to_path_buf(), trust),
     };
-    let rollback = Rollback {
-        path: &path,
-        before: trust.all()?,
-        trust: trust.clone(),
+    let writing = Writing {
+        identity: options.identity,
+        label: options.label,
+        recovery_codes: options.recovery_codes,
+        check_codes: !dry_run,
+        prepared: &prepared,
+        v4: &v4_digests,
     };
-    let written = write_and_verify(
-        &path,
-        trust,
-        options.identity,
-        options.label,
-        options.recovery_codes,
-        &prepared,
-        !dry_run,
-    );
-    let (v5_digests, codes, genesis) = match written {
-        Ok(done) => done,
-        Err(e) => return Err(rollback.undo(e)),
-    };
-
+    let (v5_digests, codes, genesis) = write_and_verify(&path, trust, &writing)?;
     let sets = v4_digests
         .into_iter()
         .zip(v5_digests)
@@ -382,15 +392,10 @@ pub fn import_v4(
         .map(|(si, (v4, v5))| SetReport {
             alias: sources[si].alias.clone(),
             set_name: confirmed.set_names[si].clone(),
-            v4: v4.finish(),
+            v4,
             v5,
         })
         .collect::<Vec<_>>();
-    if sets.iter().any(|s| s.v4 != s.v5) {
-        return Err(rollback.undo(ImportError::Verify(
-            "a set's digests differ between the version 4 and version 5 sides",
-        )));
-    }
     Ok(Report {
         dry_run,
         file_sha256: src.file_sha256,
@@ -407,50 +412,102 @@ pub fn import_v4(
 
 type Written = (Vec<Digests>, Vec<Zeroizing<String>>, Hash);
 
-/// What a failed write leaves behind and how to take it away: the catalog file, and the trust
-/// records creating it added or changed. Records that existed before are never removed.
+/// What the write needs besides the target.
+struct Writing<'a> {
+    identity: &'a Identity,
+    label: &'a str,
+    recovery_codes: usize,
+    check_codes: bool,
+    prepared: &'a Prepared<'a>,
+    v4: &'a [Digests],
+}
+
+/// What a failed write leaves behind and how to take it away: the catalog file this import
+/// created, and the trust record changes creating it made. Armed only after the create
+/// succeeded, so a file someone else put at the path is never touched.
 struct Rollback<'a> {
     path: &'a Path,
+    /// `None` when the created file could not be identified; it is then left in place.
+    file: Option<platform::FileId>,
+    genesis_hash: Hash,
     before: Vec<TrustRecord>,
     trust: TrustStore,
 }
 
 impl Rollback<'_> {
+    /// Keeps `error` and attaches any failure of the cleanup itself.
     fn undo(self, error: ImportError) -> ImportError {
-        // path_key resolves the real path, so it is taken while the file still exists.
-        let key = path_key(self.path).ok();
-        let _ = std::fs::remove_file(self.path);
-        match key.map(|key| self.trust.undo_create(&self.before, &key)) {
-            Some(Err(e)) => ImportError::Store(e),
-            _ => error,
+        let removed = match self.file {
+            Some(id) => {
+                let still_ours = std::fs::symlink_metadata(self.path)
+                    .is_ok_and(|meta| platform::FileId::of(&meta) == id);
+                if still_ours {
+                    std::fs::remove_file(self.path).map_err(StoreError::Io)
+                } else {
+                    Ok(())
+                }
+            }
+            None => Err(StoreError::File(
+                "the partial catalog could not be identified and was left in place",
+            )),
+        };
+        let undone = self.trust.undo_create(&self.before, &self.genesis_hash);
+        match removed.and(undone) {
+            Ok(()) => error,
+            Err(cleanup) => ImportError::Cleanup {
+                error: Box::new(error),
+                cleanup,
+            },
         }
     }
 }
 
-/// Writes the catalog, replays it again from the file, and digests every set read back.
+/// Creates the catalog; on any later failure removes it and its trust record changes.
 fn write_and_verify(
     path: &Path,
     trust: TrustStore,
-    identity: &Identity,
-    label: &str,
-    recovery_codes: usize,
-    prepared: &Prepared<'_>,
-    check_codes: bool,
+    writing: &Writing<'_>,
 ) -> Result<Written, ImportError> {
-    let mut session = Session::create(path, identity, label, trust)?;
-    let mut codes = Vec::with_capacity(recovery_codes);
-    for _ in 0..recovery_codes {
+    let before = trust.all()?;
+    // A create that fails made nothing of ours: its error is returned as it is.
+    let mut session = Session::create(path, writing.identity, writing.label, trust.clone())?;
+    let identified = std::fs::symlink_metadata(path).map(|meta| platform::FileId::of(&meta));
+    let rollback = Rollback {
+        path,
+        file: identified.as_ref().ok().copied(),
+        genesis_hash: session.state.genesis_hash,
+        before,
+        trust,
+    };
+    let result = match identified {
+        Ok(_) => fill_and_verify(&mut session, writing),
+        Err(e) => Err(ImportError::from(e)),
+    };
+    // The catalog file must be closed before it can be removed on every system.
+    drop(session);
+    result.map_err(|e| rollback.undo(e))
+}
+
+/// Writes every set into the new catalog, replays it again from the file, digests every set
+/// read back and compares them with the version 4 side.
+fn fill_and_verify(session: &mut Session, writing: &Writing<'_>) -> Result<Written, ImportError> {
+    let identity = writing.identity;
+    let prepared = writing.prepared;
+    let mut codes = Vec::with_capacity(writing.recovery_codes);
+    for _ in 0..writing.recovery_codes {
         codes.push(session.recovery_add(identity)?);
     }
+    let rk: Key32 = Keys::new(&session.state, Unlock::Identity(identity))
+        .map_err(StoreError::Read)?
+        .root()
+        .cloned()
+        .ok_or(StoreError::Authority("the signer has no root wrap"))?;
+    let mut batch = write::Batch::new(session, identity);
     for set in &prepared.sets {
-        write::import_set(
-            &mut session,
-            identity,
-            set,
-            &prepared.file_hex,
-            prepared.pointer,
-        )?;
+        write::import_set(&mut batch, &rk, set, &prepared.file_hex, prepared.pointer)?;
     }
+    batch.flush()?;
+    drop(rk);
     let rows = session.catalog().rows()?;
     let fresh = replay::replay(&session.state.catalog_id, &rows).map_err(StoreError::Replay)?;
     if fresh != session.state || fresh.sets.len() != prepared.sets.len() {
@@ -459,7 +516,7 @@ fn write_and_verify(
         ));
     }
     // A dry run discards its codes, so the extra Argon2id calls would prove nothing kept.
-    for code in codes.iter().filter(|_| check_codes) {
+    for code in codes.iter().filter(|_| writing.check_codes) {
         Keys::new(&fresh, Unlock::RecoveryCode(code))
             .ok()
             .and_then(|k| k.root().cloned())
@@ -468,19 +525,32 @@ fn write_and_verify(
             ))?;
     }
     let keys = Keys::new(&fresh, Unlock::Identity(identity)).map_err(StoreError::Read)?;
-    let digests = prepared
-        .sets
-        .iter()
-        .map(|set| {
-            digest::v5_side(
-                &fresh,
-                session.catalog(),
-                &keys,
-                set.name,
-                &prepared.file_hex,
-                prepared.pointer,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut by_set: HashMap<Uuid, Vec<&SecretRec>> = HashMap::new();
+    for secret in fresh.secrets.values() {
+        by_set.entry(secret.set_id).or_default().push(secret);
+    }
+    let mut digests = Vec::with_capacity(prepared.sets.len());
+    for (set, v4) in prepared.sets.iter().zip(writing.v4) {
+        let set_id = fresh
+            .set_by_name(set.name)
+            .ok_or(ImportError::Verify(
+                "a set is missing from the written catalog",
+            ))?
+            .id;
+        let v5 = digest::v5_side(
+            &fresh,
+            session.catalog(),
+            &keys,
+            by_set.get(&set_id).map_or(&[][..], Vec::as_slice),
+            &prepared.file_hex,
+            prepared.pointer,
+        )?;
+        if v5 != *v4 {
+            return Err(ImportError::Verify(
+                "a set's digests differ between the version 4 and version 5 sides",
+            ));
+        }
+        digests.push(v5);
+    }
     Ok((digests, codes, fresh.genesis_hash))
 }

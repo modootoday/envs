@@ -9,6 +9,7 @@ use crate::file::Catalog;
 use crate::keys::Keys;
 use crate::read;
 use crate::replay::CatalogState;
+use crate::replay::state::SecretRec;
 
 /// Count and digest of one source or set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,19 +76,18 @@ impl Collector {
 
 const BAD: ImportError = ImportError::Verify("an imported version does not read back as written");
 
-/// Reads back every version of the set `set_name` from a verified state and its file, and
-/// checks names, origins, states and the `current` alias on the way.
+/// Reads back every version of one set (its `secrets`) from a verified state and its file,
+/// and checks names, origins, states and the `current` alias on the way.
 pub(crate) fn v5_side(
     state: &CatalogState,
     catalog: &Catalog,
     keys: &Keys<'_>,
-    set_name: &str,
+    secrets: &[&SecretRec],
     file_sha256: &str,
     pointer: Option<u64>,
 ) -> Result<Digests, ImportError> {
-    let set = state.set_by_name(set_name).ok_or(BAD)?;
     let mut out = Collector::default();
-    for secret in state.secrets.values().filter(|s| s.set_id == set.id) {
+    for secret in secrets.iter().copied() {
         let current = read::aliases(state, keys, secret)
             .map_err(|_| BAD)?
             .get("current")

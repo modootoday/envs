@@ -6,7 +6,11 @@ mod import;
 
 fn main() -> ExitCode {
     let env = args::Env {
-        kek: std::env::var("ENVS_KEK").ok().map(zeroize::Zeroizing::new),
+        kek: match std::env::var("ENVS_KEK") {
+            Ok(text) => args::Kek::Text(zeroize::Zeroizing::new(text)),
+            Err(std::env::VarError::NotPresent) => args::Kek::Unset,
+            Err(std::env::VarError::NotUnicode(_)) => args::Kek::NotUnicode,
+        },
         stdin_terminal: std::io::stdin().is_terminal(),
     };
     let mut input = std::io::stdin().lock();

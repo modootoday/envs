@@ -7,11 +7,21 @@ const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
 Usage: envs [--version | --help]\n       envs import v4 <catalog.db> --dry-run\n\n\
 The 1.0 rewrite is in progress; more commands arrive in later releases.\n";
 
+/// `ENVS_KEK` as found in the environment.
+#[derive(Debug, Default)]
+pub enum Kek {
+    #[default]
+    Unset,
+    Text(zeroize::Zeroizing<String>),
+    /// Set, but not UTF-8: refused, never treated as unset.
+    NotUnicode,
+}
+
 /// What the command reads from outside its arguments.
 #[derive(Debug, Default)]
 pub struct Env {
     /// `ENVS_KEK`, which opens a version 4 catalog only.
-    pub kek: Option<zeroize::Zeroizing<String>>,
+    pub kek: Kek,
     /// Whether standard input is a terminal, where a typed code is visible.
     pub stdin_terminal: bool,
 }
@@ -29,14 +39,7 @@ pub fn run(
     match first.as_str() {
         "--version" | "-V" => write_ok(out, &format!("envs {}\n", envs_core::VERSION)),
         "--help" | "-h" => write_ok(out, HELP),
-        "import" => import::run(
-            args,
-            env.kek.as_deref().map(String::as_str),
-            env.stdin_terminal,
-            input,
-            out,
-            err,
-        ),
+        "import" => import::run(args, &env.kek, env.stdin_terminal, input, out, err),
         other => {
             let _ = writeln!(
                 err,
@@ -57,7 +60,7 @@ fn write_ok(out: &mut impl Write, text: &str) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Env, run};
+    use super::{Env, Kek, run};
     use std::process::ExitCode;
 
     fn call_with(args: &[&str], env: &Env, input: &str) -> (ExitCode, String, String) {
@@ -115,7 +118,7 @@ mod tests {
     #[test]
     fn a_malformed_kek_is_refused_without_echoing_it() {
         let env = Env {
-            kek: Some(zeroize::Zeroizing::new("bm90LWEta2V5".to_owned())),
+            kek: Kek::Text(zeroize::Zeroizing::new("bm90LWEta2V5".to_owned())),
             stdin_terminal: false,
         };
         let (code, _, err) = call_with(&["import", "v4", "c.db", "--dry-run"], &env, "");
@@ -125,9 +128,21 @@ mod tests {
     }
 
     #[test]
+    fn a_kek_that_is_not_unicode_is_refused() {
+        let env = Env {
+            kek: Kek::NotUnicode,
+            stdin_terminal: false,
+        };
+        let (code, _, err) = call_with(&["import", "v4", "c.db", "--dry-run"], &env, "CODE\n");
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("ENVS_KEK is not UTF-8"));
+        assert!(!err.contains("Recovery code"));
+    }
+
+    #[test]
     fn a_code_typed_at_a_terminal_is_announced_as_visible() {
         let env = Env {
-            kek: None,
+            kek: Kek::Unset,
             stdin_terminal: true,
         };
         let (code, _, err) = call_with(&["import", "v4", "c.db", "--dry-run"], &env, "");

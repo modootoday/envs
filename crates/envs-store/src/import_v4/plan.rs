@@ -1,7 +1,7 @@
 //! Steps 4 and 5 of section 12: sources mapped to set names, and the version 4 releases and
 //! pointer, which are unauthenticated, shown to the user to confirm or change.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use envs_core::rules::valid_set_name;
 
@@ -35,17 +35,28 @@ pub fn default_set_name(alias: &str) -> String {
 }
 
 /// `base` with the smallest suffix `-2`, `-3`, ... not in `taken`, cut to fit 63 characters.
-fn with_suffix(base: &str, taken: &BTreeSet<String>) -> String {
-    // Among taken.len() + 1 suffixes at least one is free.
-    let last = u64::try_from(taken.len()).unwrap_or(u64::MAX - 2) + 2;
-    (2u64..=last)
-        .map(|n| {
-            let suffix = format!("-{n}");
-            let keep = MAX_SET_NAME.saturating_sub(suffix.len()).min(base.len());
-            format!("{}{suffix}", &base[..keep])
-        })
-        .find(|candidate| !taken.contains(candidate))
-        .unwrap_or_default()
+/// `next` remembers, per cut stem, the first suffix not yet known to be taken, so each taken
+/// name is stepped over once and many collisions stay linear.
+fn with_suffix(base: &str, taken: &HashSet<String>, next: &mut HashMap<String, u64>) -> String {
+    let mut n = 2u64;
+    loop {
+        let digits = n.to_string().len();
+        // Default names are ASCII, so any cut is a character boundary.
+        let keep = MAX_SET_NAME.saturating_sub(digits + 1).min(base.len());
+        let stem = &base[..keep];
+        let from = next.get(stem).copied().unwrap_or(2).max(n);
+        if from.to_string().len() != digits {
+            n = from;
+            continue;
+        }
+        n = from;
+        let candidate = format!("{stem}-{n}");
+        next.insert(stem.to_owned(), n + 1);
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
 }
 
 /// One version 4 source and the set it becomes.
@@ -106,12 +117,13 @@ pub(crate) fn set_names(sources: &[SourceRow]) -> (Vec<String>, Vec<(String, Str
         (&sources[a].alias, &sources[a].source_id).cmp(&(&sources[b].alias, &sources[b].source_id))
     });
     let mut names = vec![String::new(); sources.len()];
-    let mut taken = BTreeSet::new();
+    let mut taken = HashSet::new();
+    let mut next = HashMap::new();
     let mut collisions = Vec::new();
     for i in order {
         let base = default_set_name(&sources[i].alias);
         let name = if taken.contains(&base) {
-            let name = with_suffix(&base, &taken);
+            let name = with_suffix(&base, &taken, &mut next);
             collisions.push((sources[i].alias.clone(), name.clone()));
             name
         } else {
@@ -167,11 +179,15 @@ pub(crate) fn check(
     if plan.releases.len() != releases.len() {
         return Err(ImportError::Plan("the releases of the plan were changed"));
     }
+    let index_of: HashMap<&str, usize> = releases
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.revision_id.as_str(), i))
+        .collect();
     let mut position = vec![0u64; releases.len()];
     for (at, r) in plan.releases.iter().enumerate() {
-        let index = releases
-            .iter()
-            .position(|row| row.revision_id == r.revision_id)
+        let index = *index_of
+            .get(r.revision_id.as_str())
             .ok_or(ImportError::Plan("the releases of the plan were changed"))?;
         if position[index] != 0 {
             return Err(ImportError::Plan("a release is listed twice"));
@@ -181,9 +197,8 @@ pub(crate) fn check(
     let pointer = match &plan.pointer {
         None => None,
         Some(id) => Some(
-            releases
-                .iter()
-                .position(|row| &row.revision_id == id)
+            *index_of
+                .get(id.as_str())
                 .ok_or(ImportError::Plan("the pointer names no release"))?,
         ),
     };

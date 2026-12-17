@@ -1,8 +1,8 @@
 //! Steps 2 and 3 of section 12: unlock the version 4 data key, then open every item. A bad
 //! item is skipped and reported; the import goes on.
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 
 use envs_core::rules::valid_secret_name;
 use envs_crypto::kdf::V4_SCRYPT;
@@ -66,7 +66,7 @@ fn open_one(
         .position(|&b| b == b'=')
         .ok_or(SkipReason::NoEquals)?;
     let name = std::str::from_utf8(&plain[..split]).map_err(|_| SkipReason::InvalidName)?;
-    if v4::name_mac(dek, name) != *key_hash {
+    if !v4::name_mac_matches(dek, name, key_hash) {
         return Err(SkipReason::KeyHashMismatch);
     }
     if !valid_secret_name(name) {
@@ -82,17 +82,27 @@ pub(crate) fn open_all(
     releases: &[ReleaseRow],
     rows: Vec<ItemRow>,
 ) -> (Opened, Vec<Skipped>) {
+    let source_of: HashMap<&str, usize> = sources
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.source_id.as_str(), i))
+        .collect();
+    let release_of: HashMap<&str, usize> = releases
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.revision_id.as_str(), i))
+        .collect();
     let mut opened = Opened::new();
     let mut skipped = Vec::new();
     for row in rows {
         let source = row
             .source_id
             .as_deref()
-            .and_then(|id| sources.iter().position(|s| s.source_id == id));
+            .and_then(|id| source_of.get(id).copied());
         let release = row
             .revision_id
             .as_deref()
-            .and_then(|id| releases.iter().position(|r| r.revision_id == id));
+            .and_then(|id| release_of.get(id).copied());
         let mut skip = Skipped {
             source: source.map(|i| sources[i].alias.clone()),
             revision_id: row.revision_id.clone(),

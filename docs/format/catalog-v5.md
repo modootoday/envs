@@ -487,15 +487,17 @@ untrusted input. An importer:
    refusal of section 8 applies to version 5 catalogs only: SQLite applies the copied `-wal`
    file. A `-journal` file is ignored. No lock is taken on the original, so a copy taken
    during a write may miss it; the importer SHOULD tell the user to stop every 0.x writer
-   first. It refuses a version below 1 or above 4. It refuses every `sqlite_schema` row
-   except:
+   first. The file and the `-wal` file are read only when each is a regular file, after
+   following symbolic links, of at most 256 MiB; anything else is refused. It refuses a
+   version below 1 or above 4. It refuses every `sqlite_schema` row except:
    - tables named `schema_meta`, `sources`, `keys`, `items`, `releases`, `pointer`,
      `dek_wraps`, `kek_history`, `audit`, `alias_retired`, `template_ref` and `watch_targets`
    - indexes named `items_by_key`, `items_by_revision` and `sqlite_autoindex_<table>_<n>` for
      those tables
    - the table `sqlite_sequence`
 
-   Columns it needs and does not find are an error; it reads nothing else.
+   Even under those names it refuses a virtual table and a table with a hidden or generated
+   column. Columns it needs and does not find are an error; it reads nothing else.
 2. Gets the version 4 data key in one of two ways:
    - `kek` method: HKDF-SHA256 over the 32-byte `ENVS_KEK`, given in standard base64 with
      padding (RFC 4648 section 4), with the stored salt and info `envs:dek-wrap:v1`, 32-byte

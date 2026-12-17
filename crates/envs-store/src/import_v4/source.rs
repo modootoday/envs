@@ -1,9 +1,11 @@
 //! Step 1 of section 12: a private copy of the version 4 file (and its WAL), opened with the
 //! section 8 settings, an allow-listed schema and only the columns the import needs.
 
+use std::collections::HashSet;
 use std::fs::{DirBuilder, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use envs_crypto::kdf::sha256;
 use envs_crypto::{hex, random};
@@ -31,6 +33,14 @@ const TABLES: [&str; 12] = [
 
 const NAMED_INDEXES: [&str; 2] = ["items_by_key", "items_by_revision"];
 
+/// The largest version 4 file, and the largest WAL file, that is read (section 12 step 1).
+pub(crate) const MAX_FILE: u64 = 256 * 1024 * 1024;
+
+const SCRATCH_PREFIX: &str = "envs-import-v4-";
+
+/// A scratch directory older than this is left over from an import that was killed.
+const STALE_SCRATCH: Duration = Duration::from_hours(24);
+
 /// A private temporary directory holding the copy; removed on drop.
 #[derive(Debug)]
 pub(crate) struct Scratch {
@@ -39,8 +49,10 @@ pub(crate) struct Scratch {
 
 impl Scratch {
     fn new() -> Result<Self, ImportError> {
+        let temp = std::env::temp_dir();
+        sweep_stale(&temp);
         let tag = hex::lower(&random::bytes::<12>()?);
-        let dir = std::env::temp_dir().join(format!("envs-import-v4-{tag}"));
+        let dir = temp.join(format!("{SCRATCH_PREFIX}{tag}"));
         platform::private_dir(&mut DirBuilder::new()).create(&dir)?;
         Ok(Self { dir })
     }
@@ -56,6 +68,30 @@ impl Drop for Scratch {
     }
 }
 
+/// Removes scratch directories a killed import left behind. Best effort: only real
+/// directories with the import prefix, older than a day, that this user may remove.
+fn sweep_stale(temp: &Path) {
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let stale = entry.file_name().to_str().is_some_and(|n| {
+            n.strip_prefix(SCRATCH_PREFIX)
+                .is_some_and(|tag| tag.len() == 24 && tag.bytes().all(|b| b.is_ascii_hexdigit()))
+        }) && std::fs::symlink_metadata(entry.path()).is_ok_and(|m| {
+            m.is_dir()
+                && m.modified()
+                    .ok()
+                    .and_then(|t| now.duration_since(t).ok())
+                    .is_some_and(|age| age > STALE_SCRATCH)
+        });
+        if stale {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), ImportError> {
     let mut file =
         platform::private_file(OpenOptions::new().write(true).create_new(true)).open(path)?;
@@ -64,12 +100,39 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), ImportError> {
     Ok(())
 }
 
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, ImportError> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
+/// Reads a regular file of at most `MAX_FILE` bytes. Symbolic links are followed, as a user
+/// may keep a catalog behind one, but what they name must be a regular file: checked before
+/// opening, so a FIFO or device is never opened, and again on the opened handle.
+fn read_regular(path: &Path) -> Result<Option<Vec<u8>>, ImportError> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    if !meta.is_file() {
+        return Err(ImportError::Source(
+            "the file or its -wal is not a regular file",
+        ));
     }
+    if meta.len() > MAX_FILE {
+        return Err(ImportError::Source(
+            "the file or its -wal is larger than 256 MiB",
+        ));
+    }
+    let file = std::fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(ImportError::Source(
+            "the file or its -wal is not a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_FILE {
+        return Err(ImportError::Source(
+            "the file or its -wal is larger than 256 MiB",
+        ));
+    }
+    Ok(Some(bytes))
 }
 
 /// The opened copy, its scratch directory and the SHA-256 of the original file's bytes.
@@ -84,10 +147,10 @@ pub(crate) struct Source {
 /// Copies `original` (and `original-wal`) into a private directory and opens the copy. The
 /// original is only ever read as bytes, never opened by SQLite.
 pub(crate) fn open(original: &Path) -> Result<Source, ImportError> {
-    let main = std::fs::read(original)?;
+    let main = read_regular(original)?.ok_or(ImportError::Source("the file does not exist"))?;
     let mut wal_path = original.as_os_str().to_owned();
     wal_path.push("-wal");
-    let wal = read_optional(Path::new(&wal_path))?;
+    let wal = read_regular(Path::new(&wal_path))?;
     let scratch = Scratch::new()?;
     let copy = scratch.path("v4.db");
     write_private(&copy, &main)?;
@@ -140,7 +203,7 @@ fn allowed(kind: &str, name: &str, table: &str) -> bool {
 /// Refuses every `sqlite_schema` row outside the allow-list, before any other statement.
 fn check_schema(conn: &Connection) -> Result<(), ImportError> {
     let mut stmt = conn
-        .prepare("SELECT type, name, tbl_name FROM sqlite_schema")
+        .prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema")
         .map_err(|_| ImportError::Source("the file is not an SQLite database"))?;
     let mut rows = stmt
         .query([])
@@ -156,8 +219,43 @@ fn check_schema(conn: &Connection) -> Result<(), ImportError> {
                 "sqlite_schema holds a row a version 4 catalog never has",
             ));
         }
+        if text(row, 3)?.is_some_and(|sql| is_virtual(&sql)) {
+            return Err(ImportError::Source("a table is a virtual table"));
+        }
+    }
+    drop(rows);
+    drop(stmt);
+    // Only after every row passed: table_xinfo would load a virtual table module.
+    for table in TABLES {
+        if has_hidden_column(conn, table)? {
+            return Err(ImportError::Source(
+                "a table has a hidden or generated column",
+            ));
+        }
     }
     Ok(())
+}
+
+/// True for `CREATE VIRTUAL TABLE`, in any case and spacing.
+fn is_virtual(sql: &str) -> bool {
+    let words: Vec<String> = sql
+        .split_ascii_whitespace()
+        .take(3)
+        .map(str::to_ascii_uppercase)
+        .collect();
+    words.len() >= 2 && words[0] == "CREATE" && words[1] == "VIRTUAL"
+}
+
+/// True when the table has a hidden or generated column; false when it does not exist.
+fn has_hidden_column(conn: &Connection, table: &str) -> Result<bool, ImportError> {
+    let mut stmt = conn.prepare("SELECT hidden FROM pragma_table_xinfo(?1)")?;
+    let mut rows = stmt.query([table])?;
+    while let Some(row) = rows.next()? {
+        if !matches!(row.get_ref(0)?, ValueRef::Integer(0)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn schema_version(conn: &Connection) -> Result<u32, ImportError> {
@@ -244,11 +342,12 @@ impl Source {
             .map_err(missing)?;
         let mut rows = stmt.query([])?;
         let mut out = Vec::new();
+        let mut seen = HashSet::new();
         while let Some(row) = rows.next()? {
             let (Some(source_id), Some(alias)) = (opt_text(row, 0)?, opt_text(row, 1)?) else {
                 return Err(ImportError::Source("a sources row is not text"));
             };
-            if out.iter().any(|s: &SourceRow| s.source_id == source_id) {
+            if !seen.insert(source_id.clone()) {
                 return Err(ImportError::Source("two sources share a source_id"));
             }
             out.push(SourceRow { source_id, alias });
@@ -263,14 +362,12 @@ impl Source {
             .map_err(missing)?;
         let mut rows = stmt.query([])?;
         let mut out = Vec::new();
+        let mut seen = HashSet::new();
         while let Some(row) = rows.next()? {
             let Some(revision_id) = opt_text(row, 0)? else {
                 return Err(ImportError::Source("a releases row is not text"));
             };
-            if out
-                .iter()
-                .any(|r: &ReleaseRow| r.revision_id == revision_id)
-            {
+            if !seen.insert(revision_id.clone()) {
                 return Err(ImportError::Source("two releases share a revision_id"));
             }
             let created_at = opt_text(row, 1)?.unwrap_or_default();

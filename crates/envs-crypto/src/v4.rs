@@ -183,6 +183,12 @@ pub fn name_mac(dek: &Key32, name: &str) -> [u8; 32] {
     hmac_sha256(namespace.as_slice(), name.as_bytes())
 }
 
+/// Whether `key_hash` is the name MAC of `name`, compared in constant time.
+#[must_use]
+pub fn name_mac_matches(dek: &Key32, name: &str, key_hash: &[u8; 32]) -> bool {
+    bool::from(name_mac(dek, name).ct_eq(key_hash))
+}
+
 #[must_use]
 pub fn item_context(source_id: &str, key_hash: &[u8; 32], revision_id: &str) -> Vec<u8> {
     let hex = crate::hex::lower(key_hash);
@@ -210,7 +216,7 @@ pub fn open_item(
             .map_err(|_| CryptoError::Format("an item name is UTF-8"))?
             .to_owned(),
     );
-    if !bool::from(name_mac(dek, &name).ct_eq(key_hash)) {
+    if !name_mac_matches(dek, &name, key_hash) {
         return Err(CryptoError::Format(
             "the item name does not match its key hash",
         ));

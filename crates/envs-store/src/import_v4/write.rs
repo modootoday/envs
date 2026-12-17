@@ -15,7 +15,6 @@ use super::ImportError;
 use crate::error::StoreError;
 use crate::file::Append;
 use crate::ids;
-use crate::keys::{Keys, Unlock};
 use crate::payload::{self, Payload};
 use crate::session::Session;
 use crate::write::new_dek;
@@ -37,15 +36,25 @@ pub(crate) struct SetIn<'a> {
     pub secrets: Vec<SecretIn<'a>>,
 }
 
-/// Appends `ops` with their blobs in entries of at most `OPS_PER_ENTRY` operations.
-struct Batch<'s> {
+/// Appends `ops` with their blobs in entries of at most `OPS_PER_ENTRY` operations, across
+/// sets: every commit clones the catalog state, so fewer entries keep large imports fast.
+pub(crate) struct Batch<'s> {
     session: &'s mut Session,
     signer: &'s Identity,
     ops: Vec<Op>,
     blobs: Vec<(Hash, Vec<u8>)>,
 }
 
-impl Batch<'_> {
+impl<'s> Batch<'s> {
+    pub(crate) fn new(session: &'s mut Session, signer: &'s Identity) -> Self {
+        Self {
+            session,
+            signer,
+            ops: Vec::new(),
+            blobs: Vec::new(),
+        }
+    }
+
     fn push(&mut self, op: Op, blob: Option<(Hash, Vec<u8>)>) -> Result<(), StoreError> {
         self.ops.push(op);
         self.blobs.extend(blob);
@@ -55,7 +64,7 @@ impl Batch<'_> {
         Ok(())
     }
 
-    fn flush(&mut self) -> Result<(), StoreError> {
+    pub(crate) fn flush(&mut self) -> Result<(), StoreError> {
         if self.ops.is_empty() {
             return Ok(());
         }
@@ -99,35 +108,24 @@ fn seal_version(
     )?)
 }
 
-/// Writes one set: `set.create`, then every `version.put`, then the states, then the aliases.
+/// Queues one set: `set.create`, then per secret its `version.put`s, the `disabled` states
+/// and the `current` alias. Operations apply in order, so one entry may carry them all.
 pub(crate) fn import_set(
-    session: &mut Session,
-    signer: &Identity,
+    batch: &mut Batch<'_>,
+    rk: &Key32,
     set: &SetIn<'_>,
     file_sha256: &str,
     pointer: Option<u64>,
 ) -> Result<(), ImportError> {
-    let catalog_id = session.state.catalog_id;
-    let root_epoch = session.state.root.epoch;
-    let rk: Key32 = Keys::new(&session.state, Unlock::Identity(signer))
-        .map_err(StoreError::Read)?
-        .root()
-        .cloned()
-        .ok_or(StoreError::Authority("the signer has no root wrap"))?;
+    let catalog_id = batch.session.state.catalog_id;
+    let root_epoch = batch.session.state.root.epoch;
     let set_id: Uuid = ids::uuid_v7()?;
     let at = SetEpoch {
         catalog_id: &catalog_id,
         set_id: &set_id,
         epoch: 1,
     };
-    let (dek, dek_under_root, dek_commit) = new_dek(at, &rk, root_epoch)?;
-    drop(rk);
-    let mut batch = Batch {
-        session,
-        signer,
-        ops: Vec::new(),
-        blobs: Vec::new(),
-    };
+    let (dek, dek_under_root, dek_commit) = new_dek(at, rk, root_epoch)?;
     batch.push(
         Op::SetCreate {
             set_id,
@@ -139,9 +137,9 @@ pub(crate) fn import_set(
         None,
     )?;
     let version_key = v5::use_key(&dek, at, Use::Version);
-    let mut states = Vec::new();
-    let mut currents = Vec::new();
+    let alias_key = v5::use_key(&dek, at, Use::Aliases);
     for secret in &set.secrets {
+        let mut current = None;
         let secret_id: Uuid = ids::uuid_v7()?;
         let name_mac = v5::name_mac(&dek, at, secret.name);
         for (i, (release, value)) in secret.versions.iter().enumerate() {
@@ -166,38 +164,31 @@ pub(crate) fn import_set(
             };
             batch.push(op, Some((payload_hash, sealed)))?;
             if Some(*release) == pointer {
-                currents.push((secret_id, number));
+                current = Some(number);
             } else {
-                states.push(Op::VersionState {
+                let op = Op::VersionState {
                     set_id,
                     secret_id,
                     number,
                     state: State::Disabled,
                     destroy_at: None,
-                });
+                };
+                batch.push(op, None)?;
             }
         }
-    }
-    batch.flush()?;
-    for op in states {
-        batch.push(op, None)?;
-    }
-    batch.flush()?;
-    let alias_key = v5::use_key(&dek, at, Use::Aliases);
-    for (secret_id, number) in currents {
-        if batch.ops.len() + 1 >= OPS_PER_ENTRY {
-            batch.flush()?;
+        if let Some(number) = current {
+            let aliases = BTreeMap::from([("current".to_owned(), number)]);
+            let padded = v5::pad(&payload::encode_aliases(&aliases))?;
+            // The context names the open entry, which carries this op even if the push flushes.
+            let context = v5::aliases_context(at, &secret_id, batch.next_seq());
+            let sealed_aliases = envelope::seal(&alias_key, 1, &padded, &context)?;
+            let op = Op::AliasSet {
+                set_id,
+                secret_id,
+                sealed_aliases,
+            };
+            batch.push(op, None)?;
         }
-        let aliases = BTreeMap::from([("current".to_owned(), number)]);
-        let padded = v5::pad(&payload::encode_aliases(&aliases))?;
-        let context = v5::aliases_context(at, &secret_id, batch.next_seq());
-        let sealed_aliases = envelope::seal(&alias_key, 1, &padded, &context)?;
-        batch.ops.push(Op::AliasSet {
-            set_id,
-            secret_id,
-            sealed_aliases,
-        });
     }
-    batch.flush()?;
     Ok(())
 }
