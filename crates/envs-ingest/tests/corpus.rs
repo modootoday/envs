@@ -227,6 +227,41 @@ fn compose_raw_refuses_a_line_the_scanner_cannot_hold() {
     );
 }
 
+/// systemd keeps an assignment only when `key=value` fits the smallest `ARG_MAX`, NUL included.
+#[test]
+fn systemd_refuses_an_assignment_past_the_smallest_arg_max() {
+    let text = |len: usize| format!("B=1\nA={}\n", "x".repeat(len - 2));
+    let fits = Dialect::Systemd
+        .parse(text(131_071).as_bytes())
+        .expect("fits");
+    assert_eq!(fits.get("A").map(|e| e.value().len()), Some(131_069));
+    let refused = Dialect::Systemd.parse(text(131_072).as_bytes());
+    assert_eq!(
+        refused.map(|_| ()),
+        Err(envs_ingest::ParseError::Refused {
+            line: 2,
+            code: FindingCode::AssignmentTooLong
+        })
+    );
+}
+
+/// `read_full_stream` fails a file well past 64 MiB; the band just past it is unconfirmed.
+#[test]
+fn systemd_refuses_a_file_read_full_stream_cannot_load() {
+    let limit = 64 * 1024 * 1024 - 1;
+    for (len, code) in [
+        (limit + 1, FindingCode::Unconfirmed),
+        (limit + 64 * 1024 + 1, FindingCode::FileTooLarge),
+    ] {
+        let text = format!("#{}", "x".repeat(len - 1));
+        assert_eq!(
+            Dialect::Systemd.parse(text.as_bytes()).map(|_| ()),
+            Err(envs_ingest::ParseError::Refused { line: 1, code }),
+            "{len}"
+        );
+    }
+}
+
 #[test]
 fn direnv_dotenv_matches_direnv() {
     assert!(run_cases(Dialect::DirenvDotenv) >= 40);

@@ -41,7 +41,10 @@ later assignment of the same key wins.
 ## Refusals
 
 - A NUL byte fails the read (`nul-byte`).
-- A file of 64 MiB minus one byte or more fails the read (`file-too-large`).
+- A file of up to 67108863 bytes (64 MiB minus one) always loads. A longer one loads only if
+  it fits in the read buffer, whose size the allocator rounds up, usually by less than a
+  page: envs refuses files up to 64 KiB past the limit as `unconfirmed`, and longer files,
+  which always fail, as `file-too-large`.
 - An assignment whose `key=value` text is longer than 131071 bytes passes systemd's check only
   where `ARG_MAX` is larger than its 128 KiB minimum; otherwise systemd drops it, and the
   earlier value of the same key with it. envs refuses it (`assignment-too-long`).

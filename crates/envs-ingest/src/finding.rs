@@ -31,7 +31,7 @@ pub enum FindingCode {
     LineTooLong,
     /// Compose: a `$` that does not start a valid template, which fails the whole file.
     InvalidTemplate,
-    /// systemd: a file of 64 MiB minus one byte or more, which fails to load.
+    /// systemd: a file more than 64 KiB past 64 MiB minus one byte, which fails to load.
     FileTooLarge,
     /// systemd: an assignment longer than the smallest `ARG_MAX` allows; whether systemd
     /// keeps it depends on the host, so envs refuses it.

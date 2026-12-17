@@ -57,25 +57,29 @@ A later assignment of the same key wins.
 
 compose-go substitutes unquoted and double-quoted values (after escapes) as it reads them;
 single-quoted values are not substituted. A substitution whose syntax no environment can
-satisfy fails the file, and envs refuses it as `invalid-template`:
+satisfy fails the file, and envs refuses it as `invalid-template`. compose-go always reads
+the value itself and, in a match, the text after its first closing brace:
 
 - `$$` is a literal `$`; `$` followed by a name (`_` or an ASCII letter, then those or
   digits) is a variable; `$` followed by anything else, such as `$1` or `$ `, stays as text.
 - `${` must be followed by a name and then `}`, or by a name, one of `:-`, `-`, `:+`, `+`,
   `:?`, `?`, and text up to the last `}` on the line. `${B`, `${}` and `${A:x}` fail.
-- The text after the operator is itself a template, and is checked too, though compose-go
-  reads it only when the variable is unset, empty or set, depending on the operator.
+- The text after the operator is itself a template, but compose-go reads it only when the
+  variable is unset or empty (`:-`, `-`, `:?`, `?`) or set (`:+`, `+`). An invalid
+  substitution there fails in some environments and not in others: `A=1` then
+  `B=${A:-${}}` reads `B` as `1`. envs refuses it as `unconfirmed`, and so it does
+  operators nested more than 16 deep.
 
 A required variable (`${B:?message}`) fails only when the environment lacks it; envs reads
-it as text, and checks it with expansion. Defaults nested more than 16 deep are refused as
-`unconfirmed`.
+it as text, and checks it with expansion.
 
 ## Refusals
 
 envs refuses the file where compose-go fails (empty key, key with a space, bad key character,
 unterminated quote, template syntax) and where envs cannot confirm the reading (`unconfirmed`:
-a non-ASCII letter or number in a key, or defaults nested too deep). A file that is not UTF-8
-is refused, though compose-go reads some such files.
+a non-ASCII letter or number in a key, an invalid substitution after an operator, or
+operators nested too deep). A file that is not UTF-8 is refused, though compose-go reads
+some such files.
 
 ## Writing
 

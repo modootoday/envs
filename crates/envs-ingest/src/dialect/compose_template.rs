@@ -1,15 +1,18 @@
 //! The template syntax of compose-go v2.18.0 (template/template.go), checked without an
 //! environment. compose-go substitutes while it parses, so a `$` no environment can
-//! substitute fails the whole file; required variables depend on the environment and pass.
+//! substitute fails the whole file. The text after an operator is read only in some
+//! environments, so an error there is not certain; required variables pass.
 
 /// How the templates of one value read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Template {
     Valid,
-    /// A `${` that is not a valid substitution, at any depth.
+    /// A `${` that is not a valid substitution where compose-go always substitutes: the value
+    /// itself, and the text after the first closing brace of a match.
     Invalid,
-    /// Defaults nested deeper than envs checks.
-    TooDeep,
+    /// An invalid substitution only in the text after an operator, which compose-go reads
+    /// in some environments, or operators nested deeper than envs follows.
+    Unconfirmed,
 }
 
 /// Nested defaults envs follows; real files rarely nest more than twice.
@@ -49,8 +52,9 @@ fn op_len(s: &[u8]) -> usize {
 /// closing brace lies inside the match and is read as the outer walk would read it.
 fn walk(s: &str, depth: usize) -> Template {
     if depth > DEPTH {
-        return Template::TooDeep;
+        return Template::Unconfirmed;
     }
+    let mut nested = false;
     let mut line = Line::default();
     let mut i = 0;
     while let Some(off) = s[i..].find('$') {
@@ -69,10 +73,8 @@ fn walk(s: &str, depth: usize) -> Template {
                 let name = name_len(inner);
                 let op = op_len(&inner.as_bytes()[name..]);
                 if op > 0 {
-                    let verdict = walk(&inner[name + op..], depth + 1);
-                    if verdict != Template::Valid {
-                        return verdict;
-                    }
+                    // A later certain error still decides, so the walk goes on.
+                    nested |= walk(&inner[name + op..], depth + 1) != Template::Valid;
                     i = at + head.len();
                 } else {
                     i = end;
@@ -81,7 +83,11 @@ fn walk(s: &str, depth: usize) -> Template {
             _ => i = after,
         }
     }
-    Template::Valid
+    if nested {
+        Template::Unconfirmed
+    } else {
+        Template::Valid
+    }
 }
 
 /// The current line of a walk: where it ends and its last closing brace, so the greedy
@@ -167,14 +173,18 @@ mod tests {
             "${}",
             "${A:x}",
             "x ${1}",
-            "${A:-${}}",
+            "${A:-x}y${}}",
+            "${A:-${}}${",
             "${A:+x}${",
             "${A:-x}${}",
         ] {
             assert_eq!(check(bad), Template::Invalid, "{bad}");
         }
+        for nested in ["${A:-${}}", "${A?${}}", "${A+${}}", "${A:-${B:+${}}}"] {
+            assert_eq!(check(nested), Template::Unconfirmed, "{nested}");
+        }
         let deep = "${A:-".repeat(40) + &"}".repeat(40);
-        assert_eq!(check(&deep), Template::TooDeep);
+        assert_eq!(check(&deep), Template::Unconfirmed);
         let wide = "${A:-x}".repeat(40);
         assert_eq!(check(&wide), Template::Valid);
         assert_eq!(check(&(wide + "${")), Template::Invalid);

@@ -162,7 +162,7 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
             match check(&value) {
                 Template::Valid => {}
                 Template::Invalid => return Err(refuse(cut, FindingCode::InvalidTemplate)),
-                Template::TooDeep => return Err(refuse(cut, FindingCode::Unconfirmed)),
+                Template::Unconfirmed => return Err(refuse(cut, FindingCode::Unconfirmed)),
             }
         }
         stmts.push(Stmt::Entry(Entry {

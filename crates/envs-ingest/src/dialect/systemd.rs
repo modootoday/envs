@@ -13,8 +13,12 @@ use crate::finding::{Finding, FindingCode};
 use crate::text::{LineIndex, Terminators, line_end, line_start};
 use crate::tile::{Layout, Scan, assemble};
 
-/// `READ_FULL_BYTES_MAX` in fileio.c: a file this long or longer fails to load.
+/// `READ_FULL_BYTES_MAX` in fileio.c: the longest file that always loads.
 const FILE_MAX: usize = 64 * 1024 * 1024 - 1;
+
+/// Past `FILE_MAX`, `read_full_stream` reads as far as its buffer's usable size, which the
+/// allocator rounds up; 64 KiB covers the largest page size, and every longer file fails.
+const FILE_BAND: usize = 64 * 1024;
 
 /// The longest `key=value` string that passes `env_assignment_is_valid` on every host: POSIX
 /// sets `ARG_MAX` to at least 128 KiB and one byte is kept for the NUL.
@@ -86,8 +90,8 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
         line: index.line_of(at),
         code,
     };
-    if src.len() >= FILE_MAX {
-        return Err(refuse(0, FindingCode::FileTooLarge));
+    if let Some(code) = size_refusal(src.len()) {
+        return Err(refuse(0, code));
     }
     // read_full_stream refuses an embedded NUL when the caller wants no size back.
     if let Some(at) = src.iter().position(|b| *b == 0) {
@@ -297,6 +301,16 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
     ))
 }
 
+fn size_refusal(len: usize) -> Option<FindingCode> {
+    if len > FILE_MAX + FILE_BAND {
+        Some(FindingCode::FileTooLarge)
+    } else if len > FILE_MAX {
+        Some(FindingCode::Unconfirmed)
+    } else {
+        None
+    }
+}
+
 fn chomp(key: &[u8], ws: Option<usize>) -> Vec<u8> {
     key[..ws.unwrap_or(key.len())].to_vec()
 }
@@ -361,5 +375,24 @@ impl Out<'_> {
             value_span: from..to,
             span,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_size_refusals_follow_read_full_stream() {
+        assert_eq!(size_refusal(FILE_MAX), None);
+        assert_eq!(size_refusal(FILE_MAX + 1), Some(FindingCode::Unconfirmed));
+        assert_eq!(
+            size_refusal(FILE_MAX + FILE_BAND),
+            Some(FindingCode::Unconfirmed)
+        );
+        assert_eq!(
+            size_refusal(FILE_MAX + FILE_BAND + 1),
+            Some(FindingCode::FileTooLarge)
+        );
     }
 }
