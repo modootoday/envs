@@ -20,4 +20,4 @@ pub use read::{Secret, Selector};
 pub use replay::{CatalogState, replay};
 pub use session::Session;
 pub use trust::{TrustRecord, TrustStore};
-pub use write::{PutOptions, RotationReport};
+pub use write::{PutOptions, RotateOptions, RotationReport};

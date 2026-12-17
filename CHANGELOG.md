@@ -26,5 +26,6 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   sealing context, the entry signing input and hash, and payload padding.
 - `envs-store`: the version 5 catalog file on SQLite with the section 8 hardening, a replay of
   every operation rule that keeps replay failures apart from read failures, the section 7.5 read
-  path, a writer for every operation (destroying unreadable live secrets before a rotation), and
+  path, a writer for every operation (a rotation refuses over unreadable live secrets unless the
+  caller allows destroying them), and
   locked, durable trust records with the section 9.2 open order.

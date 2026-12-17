@@ -13,11 +13,23 @@ use envs_crypto::kdf::sha256;
 use envs_crypto::v5::{self, SetEpoch, Use};
 use envs_crypto::{Key32, envelope};
 use envs_store::payload::{self, Payload};
-use envs_store::{ReadError, Selector, Session, StoreError, Unlock, ids};
+use envs_store::{
+    ReadError, RotateOptions, RotationReport, Selector, Session, StoreError, Unlock, ids,
+};
 use rusqlite::{Connection, params};
 use zeroize::Zeroizing;
 
 const NOW: &str = "2026-12-17T00:00:00.000Z";
+const KEEP: RotateOptions = RotateOptions {
+    destroy_unreadable: false,
+};
+const DESTROY: RotateOptions = RotateOptions {
+    destroy_unreadable: true,
+};
+
+fn set_of(s: &Session, name: &str) -> Uuid {
+    s.state().set_by_name(name).unwrap().id
+}
 
 fn secret_named(s: &Session, who: &Identity, set: &str, name: &str) -> Uuid {
     let set_id = s.state().set_by_name(set).unwrap().id;
@@ -146,8 +158,8 @@ fn unreadable_secrets_are_destroyed_before_each_rotation() {
     let token = secret_named(&w.session, &w.owner, "a", "TOKEN");
     let hash = blob_of(&w.session, &token, 1);
     garble(&w, &hash);
-    let report = w.session.set_rotate(&w.owner, "a", &[]).unwrap();
-    assert_eq!(report.destroyed, vec![token]);
+    let report = w.session.set_rotate(&w.owner, "a", &[], DESTROY).unwrap();
+    assert_eq!(report.destroyed, vec![(set_of(&w.session, "a"), token)]);
     assert!(!w.session.state().secrets[&token].is_live());
     assert!(w.session.catalog().blob(&hash).unwrap().is_none());
     assert!(matches!(
@@ -163,9 +175,9 @@ fn unreadable_secrets_are_destroyed_before_each_rotation() {
     let writer_fp = w.writer_fp.clone();
     let report = w
         .session
-        .identity_role(&w.owner, &writer_fp, RoleChange::Removed)
+        .identity_role(&w.owner, &writer_fp, RoleChange::Removed, DESTROY)
         .unwrap();
-    assert_eq!(report.destroyed, vec![second]);
+    assert_eq!(report.destroyed, vec![(set_of(&w.session, "a"), second)]);
     assert!(matches!(
         last_ops(&w.session).as_slice(),
         [
@@ -180,8 +192,8 @@ fn unreadable_secrets_are_destroyed_before_each_rotation() {
     put(&mut w.session, &w.owner, "b", "KEEP");
     let third = secret_named(&w.session, &w.owner, "b", "THIRD");
     garble(&w, &blob_of(&w.session, &third, 1));
-    let report = w.session.root_rotate(&w.owner).unwrap();
-    assert_eq!(report.destroyed, vec![third]);
+    let report = w.session.root_rotate(&w.owner, DESTROY).unwrap();
+    assert_eq!(report.destroyed, vec![(set_of(&w.session, "b"), third)]);
     assert_eq!(report.dropped_password_wraps, 0);
     assert!(matches!(
         last_ops(&w.session).as_slice(),
@@ -209,9 +221,9 @@ fn owner_lowering_destroys_in_a_prior_entry() {
     let head = w.session.state().head_seq();
     let report = w
         .session
-        .identity_role(&w.owner, &second_fp, RoleChange::To(Role::Writer))
+        .identity_role(&w.owner, &second_fp, RoleChange::To(Role::Writer), DESTROY)
         .unwrap();
-    assert_eq!(report.destroyed, vec![token]);
+    assert_eq!(report.destroyed, vec![(set_of(&w.session, "a"), token)]);
     assert_eq!(w.session.state().head_seq(), head + 2);
     let rows = w.session.catalog().rows().unwrap();
     let prior = decode_entry(&rows[usize::try_from(head).unwrap()].entry).unwrap();
@@ -236,13 +248,13 @@ fn a_name_counts_only_when_it_reproduces_the_name_mac() {
     // A newer version whose payload names another secret neither blocks nor renames.
     let (op, blob) = forged_put(&w.session, &w.writer, "a", "TOKEN", "OTHER");
     append_forged(&mut w, the_writer, vec![op], &[blob]);
-    let report = w.session.set_rotate(&w.owner, "a", &[]).unwrap();
+    let report = w.session.set_rotate(&w.owner, "a", &[], KEEP).unwrap();
     assert_eq!(report.destroyed.len(), 0);
     reads(&w.session, Unlock::Identity(&w.owner), "a", "TOKEN").unwrap();
 
     let (op, blob) = forged_put(&w.session, &w.writer, "a", "TOKEN", "RENAMED");
     append_forged(&mut w, the_writer, vec![op], &[blob]);
-    w.session.set_rotate(&w.owner, "a", &[]).unwrap();
+    w.session.set_rotate(&w.owner, "a", &[], KEEP).unwrap();
     reads(&w.session, Unlock::Identity(&w.owner), "a", "TOKEN").unwrap();
     assert_eq!(
         reads(&w.session, Unlock::Identity(&w.owner), "a", "RENAMED"),
@@ -263,8 +275,12 @@ fn a_name_counts_only_when_it_reproduces_the_name_mac() {
     let (op, blob) = forged_put(&w.session, &w.writer, "a", "PHANTOM", "SHADE");
     append_forged(&mut w, the_writer, vec![op], &[blob]);
     let phantom = secret_named(&w.session, &w.owner, "a", "PHANTOM");
-    let report = w.session.set_rotate(&w.owner, "a", &[]).unwrap();
-    assert_eq!(report.destroyed, vec![phantom]);
+    assert!(matches!(
+        w.session.set_rotate(&w.owner, "a", &[], KEEP),
+        Err(StoreError::Unreadable { secrets }) if secrets == vec![(set_a, phantom)]
+    ));
+    let report = w.session.set_rotate(&w.owner, "a", &[], DESTROY).unwrap();
+    assert_eq!(report.destroyed, vec![(set_a, phantom)]);
     assert!(matches!(
         w.session
             .version_state_by_id(&w.reader, &set_a, &token, 1, State::Disabled, None),
@@ -394,6 +410,151 @@ fn passphrase_wraps_are_normalised_refused_when_reused_and_counted_when_dropped(
     );
     assert!(!format!("{:?}", Unlock::Passphrase(composed)).contains("horse"));
     assert!(!format!("{:?}", Unlock::RecoveryCode("ABCD-EFGH")).contains("ABCD"));
-    let report = w.session.root_rotate(&w.owner).unwrap();
+    let report = w.session.root_rotate(&w.owner, KEEP).unwrap();
     assert_eq!(report.dropped_password_wraps, 1);
+}
+
+#[test]
+fn a_store_failure_aborts_the_rotation_and_destroys_nothing() {
+    let mut w = world("busy");
+    let token = secret_named(&w.session, &w.owner, "a", "TOKEN");
+    let set_a = set_of(&w.session, "a");
+    let head = w.session.state().head_seq();
+    w.session
+        .catalog()
+        .set_busy_timeout(std::time::Duration::from_millis(50))
+        .unwrap();
+    let locker = Connection::open(catalog_path(&w)).unwrap();
+    locker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    assert!(matches!(
+        w.session
+            .rotation_plan(Unlock::Identity(&w.owner), &[set_a]),
+        Err(StoreError::Sqlite(_))
+    ));
+    assert!(matches!(
+        w.session.set_rotate(&w.owner, "a", &[], DESTROY),
+        Err(StoreError::Sqlite(_))
+    ));
+    assert!(matches!(
+        w.session.root_rotate(&w.owner, DESTROY),
+        Err(StoreError::Sqlite(_))
+    ));
+    locker.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(w.session.state().head_seq(), head);
+    assert!(w.session.state().secrets[&token].is_live());
+    reads(&w.session, Unlock::Identity(&w.owner), "a", "TOKEN").unwrap();
+    assert_eq!(
+        w.session
+            .rotation_plan(Unlock::Identity(&w.owner), &[set_a])
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn unreadable_secrets_refuse_rotation_by_default_and_are_planned() {
+    let mut w = world("refuse");
+    let second = ident();
+    let second_fp = add(&mut w.session, &w.owner, &second, Role::Owner);
+    let token = secret_named(&w.session, &w.owner, "a", "TOKEN");
+    let set_a = set_of(&w.session, "a");
+    let hash = blob_of(&w.session, &token, 1);
+    let original = w.session.catalog().blob(&hash).unwrap().unwrap();
+    garble(&w, &hash);
+    let head = w.session.state().head_seq();
+    let every: Vec<Uuid> = w.session.state().sets.keys().copied().collect();
+    let unreadable = vec![(set_a, token)];
+    assert_eq!(
+        w.session
+            .rotation_plan(Unlock::Identity(&w.owner), &every)
+            .unwrap(),
+        unreadable
+    );
+    let refused = |r: Result<RotationReport, StoreError>| matches!(r, Err(StoreError::Unreadable { secrets }) if secrets == unreadable);
+    assert!(refused(w.session.set_rotate(&w.owner, "a", &[], KEEP)));
+    assert!(refused(w.session.root_rotate(&w.owner, KEEP)));
+    let writer_fp = w.writer_fp.clone();
+    assert!(refused(w.session.identity_role(
+        &w.owner,
+        &writer_fp,
+        RoleChange::Removed,
+        KEEP
+    )));
+    assert!(refused(w.session.identity_role(
+        &w.owner,
+        &second_fp,
+        RoleChange::To(Role::Writer),
+        KEEP
+    )));
+    assert_eq!(w.session.state().head_seq(), head);
+
+    // Restoring the blob from a backup is the path section 7.3 prefers.
+    Connection::open(catalog_path(&w))
+        .unwrap()
+        .execute(
+            "UPDATE blobs SET bytes = ?1 WHERE hash = ?2",
+            params![&original, &hash[..]],
+        )
+        .unwrap();
+    assert_eq!(
+        w.session
+            .rotation_plan(Unlock::Identity(&w.owner), &every)
+            .unwrap()
+            .len(),
+        0
+    );
+    let report = w.session.root_rotate(&w.owner, KEEP).unwrap();
+    assert_eq!(report.destroyed.len(), 0);
+    reads(&w.session, Unlock::Identity(&w.owner), "a", "TOKEN").unwrap();
+}
+
+#[test]
+fn a_lowering_stopped_after_its_destroy_entry_reports_what_it_destroyed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = world("partial");
+    let second = ident();
+    let second_fp = add(&mut w.session, &w.owner, &second, Role::Owner);
+    let token = secret_named(&w.session, &w.owner, "a", "TOKEN");
+    let set_a = set_of(&w.session, "a");
+    let hash = blob_of(&w.session, &token, 1);
+    Connection::open(catalog_path(&w))
+        .unwrap()
+        .execute("DELETE FROM blobs WHERE hash = ?1", params![&hash[..]])
+        .unwrap();
+    let record = std::fs::read_dir(w.temp.path("state"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "trust"))
+        .unwrap();
+    let mode = |m: u32| std::fs::set_permissions(&record, std::fs::Permissions::from_mode(m));
+
+    // The destroy entry lands, then the trust record refuses to move: the lowering stops.
+    mode(0o644).unwrap();
+    let head = w.session.state().head_seq();
+    match w
+        .session
+        .identity_role(&w.owner, &second_fp, RoleChange::To(Role::Writer), DESTROY)
+    {
+        Err(StoreError::PartiallyApplied { report, cause }) => {
+            assert_eq!(report.destroyed, vec![(set_a, token)]);
+            assert!(matches!(
+                *cause,
+                StoreError::CommittedTrustNotAdvanced { seq, ref cause }
+                    if seq == head + 1 && matches!(**cause, StoreError::TrustRecord(_))
+            ));
+        }
+        other => panic!("expected a partial lowering, got {other:?}"),
+    }
+    assert_eq!(w.session.state().head_seq(), head + 1);
+    assert!(!w.session.state().secrets[&token].is_live());
+    assert_eq!(w.session.state().role_of(&second_fp), Some(Role::Owner));
+
+    mode(0o600).unwrap();
+    let report = w
+        .session
+        .identity_role(&w.owner, &second_fp, RoleChange::To(Role::Writer), KEEP)
+        .unwrap();
+    assert_eq!(report.destroyed.len(), 0);
+    assert_eq!(w.session.state().role_of(&second_fp), Some(Role::Writer));
 }

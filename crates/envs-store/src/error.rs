@@ -2,7 +2,10 @@
 
 use std::fmt;
 
+use envs_core::op::Uuid;
 use envs_crypto::error::CryptoError;
+
+use crate::write::RotationReport;
 
 /// A replay failure (section 6.1): the log is invalid from `seq` on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +116,24 @@ pub enum StoreError {
     /// The log moved under the writer since it verified it.
     Conflict,
     Crypto(CryptoError),
+    /// A rotation needs the name of these live secrets, as `(set_id, secret_id)`, and no
+    /// version of them can be read (section 7.3). Nothing was appended: restore their blobs
+    /// from a backup, or rotate again allowing them to be destroyed.
+    Unreadable {
+        secrets: Vec<(Uuid, Uuid)>,
+    },
+    /// The entry `seq` is in the log and the session holds it, but the trust record was not
+    /// moved to it; `cause` says why (a fork, an I/O or a record failure).
+    CommittedTrustNotAdvanced {
+        seq: u64,
+        cause: Box<StoreError>,
+    },
+    /// A call that appends more than one entry stopped part way. `report` is what the
+    /// appended entries did; `cause` stopped the rest.
+    PartiallyApplied {
+        report: RotationReport,
+        cause: Box<StoreError>,
+    },
 }
 
 impl fmt::Display for StoreError {
@@ -145,6 +166,21 @@ impl fmt::Display for StoreError {
             Self::Input(what) => write!(f, "invalid request: {what}"),
             Self::Conflict => f.write_str("the log changed since it was verified"),
             Self::Crypto(e) => write!(f, "{e}"),
+            Self::Unreadable { secrets } => write!(
+                f,
+                "{} live secrets have no readable version; restore their blobs from a backup \
+                 or allow the rotation to destroy them",
+                secrets.len()
+            ),
+            Self::CommittedTrustNotAdvanced { seq, cause } => write!(
+                f,
+                "entry {seq} was appended, but the trust record was not advanced: {cause}"
+            ),
+            Self::PartiallyApplied { report, cause } => write!(
+                f,
+                "applied in part, {} secrets destroyed: {cause}",
+                report.destroyed.len()
+            ),
         }
     }
 }

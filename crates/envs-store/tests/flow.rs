@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use common::{Temp, add, ident};
 use envs_core::op::{Role, RoleChange, State};
 use envs_crypto::identity::Identity;
-use envs_store::{ReadError, Selector, Session, StoreError, Unlock};
+use envs_store::{ReadError, RotateOptions, Selector, Session, StoreError, Unlock};
 
 const NOW: &str = "2026-12-17T00:00:00.000Z";
 
@@ -35,14 +35,16 @@ fn full_lifecycle() {
     seed_values(&mut s, &owner, &writer, &reader, &second);
 
     // A plain rotation keeps every holder; aliases sealed at epoch 1 open through the chain.
-    s.set_rotate(&owner, "prod", &[]).unwrap();
+    s.set_rotate(&owner, "prod", &[], RotateOptions::default())
+        .unwrap();
     assert_eq!(
         value(&s, Unlock::Identity(&reader), Selector::Current).unwrap(),
         b"v2"
     );
 
     // Revoking the reader from the set.
-    s.set_rotate(&owner, "prod", &[&reader_fp]).unwrap();
+    s.set_rotate(&owner, "prod", &[&reader_fp], RotateOptions::default())
+        .unwrap();
     assert_eq!(
         value(&s, Unlock::Identity(&reader), Selector::Current),
         Err(ReadError::NoAccess)
@@ -53,8 +55,13 @@ fn full_lifecycle() {
     );
 
     // Removing the writer rotates every set it holds.
-    s.identity_role(&owner, &writer_fp, RoleChange::Removed)
-        .unwrap();
+    s.identity_role(
+        &owner,
+        &writer_fp,
+        RoleChange::Removed,
+        RotateOptions::default(),
+    )
+    .unwrap();
     assert_eq!(
         value(&s, Unlock::Identity(&writer), Selector::Current),
         Err(ReadError::NoAccess)
@@ -72,19 +79,29 @@ fn full_lifecycle() {
 
     // Lowering the second owner rotates the root and every set.
     let root_epoch = s.state().root.epoch;
-    s.identity_role(&owner, &second_fp, RoleChange::To(Role::Writer))
-        .unwrap();
+    s.identity_role(
+        &owner,
+        &second_fp,
+        RoleChange::To(Role::Writer),
+        RotateOptions::default(),
+    )
+    .unwrap();
     assert_eq!(s.state().root.epoch, root_epoch + 1);
     assert!(matches!(
         s.set_create(&second, "nope", &[]),
         Err(StoreError::Authority(_))
     ));
     assert!(matches!(
-        s.identity_role(&owner, &owner.fingerprint(), RoleChange::Removed),
+        s.identity_role(
+            &owner,
+            &owner.fingerprint(),
+            RoleChange::Removed,
+            RotateOptions::default()
+        ),
         Err(StoreError::Authority(_))
     ));
 
-    s.root_rotate(&owner).unwrap();
+    s.root_rotate(&owner, RotateOptions::default()).unwrap();
     assert_eq!(
         value(&s, Unlock::Identity(&owner), Selector::Current).unwrap(),
         b"v2"

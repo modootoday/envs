@@ -98,8 +98,24 @@ pub fn open_version(
     let version = secret.version(number).ok_or(ReadError::NoSuchVersion)?;
     let blob = catalog
         .blob(&version.payload_hash)
-        .map_err(|_| ReadError::Storage)?
-        .ok_or(ReadError::BlobMissing)?;
+        .map_err(|_| ReadError::Storage)?;
+    open_blob(state, keys, secret, number, blob)
+}
+
+/// Steps 5 to 7 for one version whose blob the caller already fetched, so that a storage
+/// failure stays apart from the content failures this returns.
+///
+/// # Errors
+/// A read failure for a missing blob, the envelope, the padding or the content.
+pub(crate) fn open_blob(
+    state: &CatalogState,
+    keys: &Keys<'_>,
+    secret: &SecretRec,
+    number: u64,
+    blob: Option<Vec<u8>>,
+) -> Result<Payload, ReadError> {
+    let version = secret.version(number).ok_or(ReadError::NoSuchVersion)?;
+    let blob = blob.ok_or(ReadError::BlobMissing)?;
     let len = u64::try_from(blob.len()).unwrap_or(u64::MAX);
     if len != version.payload_len || sha256(&blob) != version.payload_hash {
         return Err(ReadError::BlobMismatch);

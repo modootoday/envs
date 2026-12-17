@@ -17,6 +17,9 @@ use crate::schema;
 
 const MAX_LENGTH: i32 = 64 * 1024 * 1024;
 
+/// The `File` reason for a `log` row below sequence 1; the open procedure reclassifies it.
+pub(crate) const SEQ_NOT_POSITIVE: &str = "log.seq is not positive";
+
 /// One `log` row as stored; replay checks its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogRow {
@@ -167,7 +170,7 @@ fn read_rows(conn: &Connection) -> Result<Vec<LogRow>, StoreError> {
         let seq = u64::try_from(seq)
             .ok()
             .filter(|s| *s >= 1)
-            .ok_or(StoreError::File("log.seq is not positive"))?;
+            .ok_or(StoreError::File(SEQ_NOT_POSITIVE))?;
         let entry = blob_of(row, 1, "log.entry is not a blob")?;
         let sig: [u8; 64] = blob_of(row, 2, "log.sig is not a blob")?
             .try_into()
@@ -326,6 +329,24 @@ impl Catalog {
             Some(row) => Ok(Some(blob_of(row, 0, "blobs.bytes is not a blob")?)),
             None => Ok(None),
         }
+    }
+
+    /// The highest `log.seq` in the file now, 0 when the log is empty.
+    pub(crate) fn max_seq(&self) -> Result<u64, StoreError> {
+        let max: Option<i64> = self
+            .conn
+            .query_row("SELECT MAX(seq) FROM log", [], |r| r.get(0))?;
+        Ok(max.and_then(|m| u64::try_from(m).ok()).unwrap_or(0))
+    }
+
+    /// How long a statement waits on another connection's lock before it fails with
+    /// `SQLITE_BUSY`; 5 seconds unless set.
+    ///
+    /// # Errors
+    /// When SQLite refuses the setting.
+    pub fn set_busy_timeout(&self, timeout: std::time::Duration) -> Result<(), StoreError> {
+        self.conn.busy_timeout(timeout)?;
+        Ok(())
     }
 
     /// # Errors

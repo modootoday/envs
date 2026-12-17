@@ -5,7 +5,7 @@ mod common;
 
 use common::{World, accepted, add, ident, last_row, refused, resign, world};
 use envs_core::op::{Op, Role, RoleChange, Wrap};
-use envs_store::LogRow;
+use envs_store::{LogRow, RotateOptions};
 
 fn before(w: &World) -> envs_store::CatalogState {
     w.session.state().clone()
@@ -116,7 +116,9 @@ fn authority() {
 fn runs_after_root_rotate_and_removal() {
     let mut w = world("runs");
     let state = before(&w);
-    w.session.root_rotate(&w.owner).unwrap();
+    w.session
+        .root_rotate(&w.owner, RotateOptions::default())
+        .unwrap();
     let row = last_row(&w.session);
     let missing = resign(&row, &w.owner, |e| {
         e.ops.pop();
@@ -143,7 +145,12 @@ fn runs_after_root_rotate_and_removal() {
     let state = before(&w);
     let reader_fp = w.reader_fp.clone();
     w.session
-        .identity_role(&w.owner, &reader_fp, RoleChange::Removed)
+        .identity_role(
+            &w.owner,
+            &reader_fp,
+            RoleChange::Removed,
+            RotateOptions::default(),
+        )
         .unwrap();
     let removal = last_row(&w.session);
     let b_id = state.set_by_name("b").unwrap().id;
@@ -168,7 +175,12 @@ fn runs_after_root_rotate_and_removal() {
     let state = before(&w);
     let writer_fp = w.writer_fp.clone();
     w.session
-        .identity_role(&w.owner, &writer_fp, RoleChange::To(Role::Reader))
+        .identity_role(
+            &w.owner,
+            &writer_fp,
+            RoleChange::To(Role::Reader),
+            RotateOptions::default(),
+        )
         .unwrap();
     let change = last_row(&w.session);
     let regain = resign(&change, &w.owner, |e| {
@@ -190,7 +202,12 @@ fn owner_cannot_lower_itself() {
     let second_fp = add(&mut w.session, &w.owner, &second, Role::Owner);
     let state = before(&w);
     w.session
-        .identity_role(&w.owner, &second_fp, RoleChange::To(Role::Writer))
+        .identity_role(
+            &w.owner,
+            &second_fp,
+            RoleChange::To(Role::Writer),
+            RotateOptions::default(),
+        )
         .unwrap();
     let row = last_row(&w.session);
     let own = resign(&row, &second, |e| e.signer = second_fp.clone());

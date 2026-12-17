@@ -7,7 +7,7 @@ use envs_crypto::identity::Identity;
 use envs_crypto::v5::{self, SetEpoch, Use};
 use envs_crypto::{Key32, envelope};
 
-use super::rotation::{self, RotationReport, destroy_ops};
+use super::rotation::{self, RotateOptions, RotationReport, destroy_ops, finish};
 use super::{new_dek, recipient};
 use crate::error::StoreError;
 use crate::file::Append;
@@ -183,16 +183,19 @@ impl Session {
     }
 
     /// Rotates a set's DEK, leaving out the `revoke` identities (section 6). A live secret
-    /// with no readable version is destroyed in the same entry, before the rotation
-    /// (section 7.3), and reported.
+    /// with no readable version refuses the rotation, unless `options` allows destroying
+    /// it: it is then destroyed in the same entry, before the rotation (section 7.3), and
+    /// reported.
     ///
     /// # Errors
-    /// `Authority` for a non-owner or an owner with no root wrap.
+    /// `Authority` for a non-owner or an owner with no root wrap, `Unreadable`, a storage
+    /// failure, or `PartiallyApplied` when the entry landed but the trust record did not move.
     pub fn set_rotate(
         &mut self,
         signer: &Identity,
         set: &str,
         revoke: &[&str],
+        options: RotateOptions,
     ) -> Result<RotationReport, StoreError> {
         self.require(signer, Need::Owner)?;
         let set_id = self.set_id(set)?;
@@ -201,6 +204,7 @@ impl Session {
             .root()
             .ok_or(StoreError::Authority("the signer has no root wrap"))?;
         let plan = rotation::plan(&self.state, &self.catalog, &keys, &[set_id])?;
+        plan.allow(options)?;
         let (mut ops, delete_blobs) = destroy_ops(&self.state, &plan.doomed);
         ops.push(rotate_op(
             &self.state,
@@ -215,10 +219,13 @@ impl Session {
             delete_blobs,
             ..Append::default()
         };
-        self.commit(signer, ops, &extra)?;
-        Ok(RotationReport {
-            destroyed: plan.doomed,
-            dropped_password_wraps: 0,
-        })
+        let appended = self.commit(signer, ops, &extra);
+        finish(
+            appended,
+            RotationReport {
+                destroyed: plan.doomed,
+                dropped_password_wraps: 0,
+            },
+        )
     }
 }

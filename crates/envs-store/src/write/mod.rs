@@ -8,7 +8,7 @@ mod rotation;
 mod sets;
 mod versions;
 
-pub use rotation::RotationReport;
+pub use rotation::{RotateOptions, RotationReport};
 pub use versions::PutOptions;
 
 use std::path::Path;

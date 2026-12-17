@@ -8,7 +8,7 @@ use envs_crypto::{Key32, random};
 use zeroize::Zeroizing;
 
 use super::recipient;
-use super::rotation::{self, Plan, RotationReport, destroy_ops};
+use super::rotation::{self, Plan, RotateOptions, RotationReport, destroy_ops, finish};
 use super::sets::rotate_op;
 use crate::error::StoreError;
 use crate::file::{Append, Catalog};
@@ -108,18 +108,25 @@ fn password_wrap(
 
 impl Session {
     /// A new root key and a new DEK for every set. Every recovery and passphrase wrap is
-    /// dropped and counted in the report; a live secret with no readable version is
-    /// destroyed first in the same entry (section 7.3).
+    /// dropped and counted in the report. A live secret with no readable version refuses
+    /// the rotation, unless `options` allows destroying it first in the same entry (section
+    /// 7.3).
     ///
     /// # Errors
-    /// `Authority` for a non-owner or an owner with no root wrap.
-    pub fn root_rotate(&mut self, signer: &Identity) -> Result<RotationReport, StoreError> {
+    /// `Authority` for a non-owner or an owner with no root wrap, `Unreadable`, a storage
+    /// failure, or `PartiallyApplied` when the entry landed but the trust record did not move.
+    pub fn root_rotate(
+        &mut self,
+        signer: &Identity,
+        options: RotateOptions,
+    ) -> Result<RotationReport, StoreError> {
         self.require(signer, Need::Owner)?;
         let keys = Keys::new(&self.state, Unlock::Identity(signer))?;
         if keys.root().is_none() {
             return Err(StoreError::Authority("the signer has no root wrap"));
         }
         let plan = plan_all(&self.state, &self.catalog, &keys)?;
+        plan.allow(options)?;
         let (mut ops, delete_blobs) = destroy_ops(&self.state, &plan.doomed);
         let (rotation, dropped) = root_rotate_ops(&self.state, &keys, &[], &plan)?;
         ops.extend(rotation);
@@ -128,11 +135,14 @@ impl Session {
             delete_blobs,
             ..Append::default()
         };
-        self.commit(signer, ops, &extra)?;
-        Ok(RotationReport {
-            destroyed: plan.doomed,
-            dropped_password_wraps: dropped,
-        })
+        let appended = self.commit(signer, ops, &extra);
+        finish(
+            appended,
+            RotationReport {
+                destroyed: plan.doomed,
+                dropped_password_wraps: dropped,
+            },
+        )
     }
 
     /// Adds a recovery-code root wrap and returns the new code. The code is never stored.

@@ -225,11 +225,12 @@ impl TrustStore {
     }
 
     /// Loads, changes and saves one record under the store lock. `change` sees the record
-    /// as it is now on disk and returns the record to write, if any, and a result.
+    /// as it is now on disk and returns the record to write, if any, and a result. Crate
+    /// only: a `change` that calls back into the store would wait on its own lock.
     ///
     /// # Errors
     /// What `change` returns, or an I/O or record failure.
-    pub fn update<R>(
+    pub(crate) fn update<R>(
         &self,
         genesis_hash: &Hash,
         change: impl FnOnce(Option<TrustRecord>) -> Result<(Option<TrustRecord>, R), StoreError>,
@@ -247,9 +248,9 @@ impl TrustStore {
         Ok(out)
     }
 
-    /// Moves `last` forward to `(seq, hash)` after an append. It never moves backward: a
-    /// record already at or past `seq` is left alone, and one whose `last` is not on the
-    /// writer's chain (`hash_at`) is a fork.
+    /// Moves `last` forward to `(seq, hash)` after an append; `chain[i]` is the writer's
+    /// entry hash at sequence `i + 1`. It never moves backward: a record past `seq` is left
+    /// alone, and one whose `last` is not on the writer's chain is a fork.
     ///
     /// # Errors
     /// `NotTrusted`, `Fork`, or an I/O failure.
@@ -257,18 +258,25 @@ impl TrustStore {
         &self,
         genesis_hash: &Hash,
         (seq, hash): (u64, Hash),
-        hash_at: impl Fn(u64) -> Option<Hash>,
+        chain: &[Hash],
     ) -> Result<(), StoreError> {
+        let hash_at = |at: u64| {
+            let index = usize::try_from(at).ok()?.checked_sub(1)?;
+            chain.get(index).copied()
+        };
         self.update(genesis_hash, |record| {
             let mut record = record.ok_or(StoreError::NotTrusted {
                 genesis_hash: *genesis_hash,
             })?;
             if let Some((at, known)) = record.last {
-                if at >= seq {
+                if at > seq {
                     return Ok((None, ()));
                 }
                 if hash_at(at) != Some(known) {
                     return Err(StoreError::Fork { seq: at });
+                }
+                if at == seq {
+                    return Ok((None, ()));
                 }
             }
             record.last = Some((seq, hash));

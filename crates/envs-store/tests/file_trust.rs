@@ -69,6 +69,21 @@ fn a_row_below_seq_1_or_a_missing_genesis_is_refused() {
         Catalog::open(&copy),
         Err(StoreError::File("log.seq is not positive"))
     ));
+
+    // At a path a trust record has seen with entries, the same row is tampering.
+    let zero = "INSERT INTO log (seq, entry, sig) VALUES (0, x'00', zeroblob(64))";
+    raw(&path).execute(zero, []).unwrap();
+    assert!(matches!(
+        Session::open(&path, w.temp.trust("state"), None),
+        Err(StoreError::Tampered(e)) if e.seq == 1
+    ));
+    assert!(matches!(
+        Session::open(&path, w.temp.trust("fresh"), None),
+        Err(StoreError::File("log.seq is not positive"))
+    ));
+    raw(&path)
+        .execute("DELETE FROM log WHERE seq = 0", [])
+        .unwrap();
     raw(&path)
         .execute("DELETE FROM log WHERE seq = 1", [])
         .unwrap();
@@ -93,6 +108,27 @@ fn a_writer_whose_log_moved_gets_a_conflict() {
         Err(StoreError::Conflict)
     ));
     let s = Session::open(&path, w.temp.trust("state"), None).unwrap();
+    assert!(s.state().set_by_name("c").is_some());
+}
+
+#[test]
+fn an_append_whose_trust_record_cannot_advance_is_reported_as_appended() {
+    let mut w = world("notadvanced");
+    let path = catalog_path(&w);
+    let genesis = w.session.state().genesis_hash;
+    let head = w.session.state().head_seq();
+    w.temp.trust("state").reset(&genesis, 2, &[9; 32]).unwrap();
+    match w.session.set_create(&w.owner, "c", &[]) {
+        Err(StoreError::CommittedTrustNotAdvanced { seq, cause }) => {
+            assert_eq!(seq, head + 1);
+            assert!(matches!(*cause, StoreError::Fork { seq: 2 }));
+        }
+        other => panic!("expected an appended entry, got {other:?}"),
+    }
+    assert_eq!(w.session.state().head_seq(), head + 1);
+    let fresh = w.temp.trust("fresh");
+    fresh.trust(&genesis, None).unwrap();
+    let s = Session::open(&path, fresh, None).unwrap();
     assert!(s.state().set_by_name("c").is_some());
 }
 
@@ -139,21 +175,22 @@ fn trust_records_are_private_locked_and_never_move_backward() {
     let hashes = w.session.state().hashes.clone();
     let store = w.temp.trust("state");
     let at = |seq: u64| hashes.get(usize::try_from(seq).ok()? - 1).copied();
+    let chain = hashes.as_slice();
     let last = |store: &TrustStore| store.load(&genesis).unwrap().unwrap().last.unwrap();
     store
-        .advance(&genesis, (head - 1, at(head - 1).unwrap()), at)
+        .advance(&genesis, (head - 1, at(head - 1).unwrap()), chain)
         .unwrap();
     assert_eq!(last(&store).0, head);
     store
         .reset(&genesis, head - 1, &at(head - 1).unwrap())
         .unwrap();
     store
-        .advance(&genesis, (head, at(head).unwrap()), at)
+        .advance(&genesis, (head, at(head).unwrap()), chain)
         .unwrap();
     assert_eq!(last(&store), (head, at(head).unwrap()));
     store.reset(&genesis, 2, &[9; 32]).unwrap();
     assert!(matches!(
-        store.advance(&genesis, (head, at(head).unwrap()), at),
+        store.advance(&genesis, (head, at(head).unwrap()), chain),
         Err(StoreError::Fork { seq: 2 })
     ));
     let leftovers = std::fs::read_dir(w.temp.path("state"))

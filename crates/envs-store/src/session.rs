@@ -8,7 +8,7 @@ use envs_crypto::identity::Identity;
 use envs_crypto::v5::{entry_hash, entry_message};
 
 use crate::error::{ReadError, ReplayError, StoreError};
-use crate::file::{Append, Catalog, Expect, LogRow};
+use crate::file::{Append, Catalog, Expect, LogRow, SEQ_NOT_POSITIVE};
 use crate::keys::{Keys, Unlock};
 use crate::read::{self, Secret, Selector};
 use crate::replay::{self, CatalogState};
@@ -77,11 +77,102 @@ impl Session {
         expected_genesis: Option<&Hash>,
         accept: Option<u64>,
     ) -> Result<Self, StoreError> {
-        let catalog = Catalog::open(path)?;
-        let rows = catalog.rows()?;
         let key = path_key(path)?;
+        let catalog = match Catalog::open(path) {
+            Err(StoreError::File(SEQ_NOT_POSITIVE)) if seen_at(&trust, &key)? => {
+                return Err(StoreError::Tampered(ReplayError {
+                    seq: 1,
+                    reason: "a log row has a sequence below 1",
+                }));
+            }
+            opened => opened?,
+        };
+        let mut rows = catalog.rows()?;
+        let mut may_retry = true;
+        loop {
+            let opening = Opening {
+                catalog: &catalog,
+                trust: &trust,
+                key: &key,
+                expected_genesis,
+                accept,
+            };
+            if let Some((state, rejected)) = opening.verify(rows, may_retry)? {
+                return Ok(Self {
+                    catalog,
+                    state,
+                    trust,
+                    rejected,
+                });
+            }
+            may_retry = false;
+            rows = catalog.rows()?;
+        }
+    }
+
+    /// The log has no entry at seq 1. A trust record that has seen this path with entries
+    /// makes that tampering; otherwise it is a plain replay failure.
+    fn no_genesis(trust: &TrustStore, key: &str) -> Result<StoreError, StoreError> {
+        let failure = ReplayError {
+            seq: 1,
+            reason: "the log has no entry at seq 1",
+        };
+        Ok(if seen_at(trust, key)? {
+            StoreError::Tampered(failure)
+        } else {
+            StoreError::Replay(failure)
+        })
+    }
+}
+
+/// Whether a trust record has seen a log with entries at this path.
+fn seen_at(trust: &TrustStore, key: &str) -> Result<bool, StoreError> {
+    Ok(trust
+        .all()?
+        .iter()
+        .any(|r| r.paths.iter().any(|p| p == key) && r.last.is_some_and(|(seq, _)| seq >= 1)))
+}
+
+/// Everything one pass of the section 9.2 checks reads besides the rows.
+struct Opening<'a> {
+    catalog: &'a Catalog,
+    trust: &'a TrustStore,
+    key: &'a str,
+    expected_genesis: Option<&'a Hash>,
+    accept: Option<u64>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once between the replay of an open and its trust record update.
+    static BEFORE_TRUST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn before_trust() {
+    if let Some(hook) = BEFORE_TRUST.with(|h| h.borrow_mut().take()) {
+        hook();
+    }
+}
+
+/// The replayed state of a verified open and the rows it accepted to drop.
+type Verified = (CatalogState, Vec<(u64, Hash)>);
+
+impl Opening<'_> {
+    /// One pass over `rows`. `None` asks for one more pass: the trust record is past the
+    /// replayed head, but the file has grown that far since its rows were read, so a
+    /// concurrent writer, not a rollback, may have moved it.
+    fn verify(&self, rows: Vec<LogRow>, may_retry: bool) -> Result<Option<Verified>, StoreError> {
+        let Opening {
+            catalog,
+            trust,
+            key,
+            expected_genesis,
+            accept,
+        } = *self;
         let Some(first) = rows.first().filter(|r| r.seq == 1) else {
-            return Err(Self::no_genesis(&trust, &key)?);
+            return Err(Session::no_genesis(trust, key)?);
         };
         let genesis = entry_hash(&first.entry, &first.sig);
         if let Some(want) = expected_genesis
@@ -92,7 +183,7 @@ impl Session {
                 found: genesis,
             });
         }
-        if let Some(want) = trust.expected_at(&key, &genesis)? {
+        if let Some(want) = trust.expected_at(key, &genesis)? {
             return Err(StoreError::Replaced {
                 expected: want,
                 found: genesis,
@@ -129,13 +220,18 @@ impl Session {
             }
             Err(e) => return Err(StoreError::Replay(e)),
         };
-        trust.update(&genesis, |record| {
+        #[cfg(test)]
+        before_trust();
+        let again = trust.update(&genesis, |record| {
             let mut record = record.ok_or(StoreError::NotTrusted {
                 genesis_hash: genesis,
             })?;
             check_catalog_id(&record, catalog.catalog_id())?;
             if let Some((seq, hash)) = record.last {
                 if state.head_seq() < seq {
+                    if may_retry && catalog.max_seq()? >= seq {
+                        return Ok((None, true));
+                    }
                     return Err(StoreError::Rollback {
                         last_seq: seq,
                         log_seq: state.head_seq(),
@@ -147,37 +243,16 @@ impl Session {
             }
             record.catalog_id = Some(*catalog.catalog_id());
             record.last = Some((state.head_seq(), state.head_hash()));
-            if !record.paths.contains(&key) {
-                record.paths.push(key);
+            if !record.paths.iter().any(|p| p == key) {
+                record.paths.push(key.to_owned());
             }
-            Ok((Some(record), ()))
+            Ok((Some(record), false))
         })?;
-        Ok(Self {
-            catalog,
-            state,
-            trust,
-            rejected,
-        })
+        Ok((!again).then_some((state, rejected)))
     }
+}
 
-    /// The log has no entry at seq 1. A trust record that has seen this path with entries
-    /// makes that tampering; otherwise it is a plain replay failure.
-    fn no_genesis(trust: &TrustStore, key: &str) -> Result<StoreError, StoreError> {
-        let failure = ReplayError {
-            seq: 1,
-            reason: "the log has no entry at seq 1",
-        };
-        let known = trust
-            .all()?
-            .iter()
-            .any(|r| r.paths.iter().any(|p| p == key) && r.last.is_some_and(|(seq, _)| seq >= 1));
-        Ok(if known {
-            StoreError::Tampered(failure)
-        } else {
-            StoreError::Replay(failure)
-        })
-    }
-
+impl Session {
     pub(crate) fn created(
         catalog: Catalog,
         state: CatalogState,
@@ -296,7 +371,9 @@ impl Session {
 
     /// Signs and appends one entry with its blobs in one transaction, after replaying it
     /// against the verified state. The append transaction checks that the log is still the
-    /// one verified (section 11). Returns its sequence.
+    /// one verified (section 11). Returns its sequence. When only the trust record could not
+    /// be moved, the entry is in the log and in this session, and the error is
+    /// `CommittedTrustNotAdvanced` with its sequence.
     pub(crate) fn commit(
         &mut self,
         signer: &Identity,
@@ -330,9 +407,72 @@ impl Session {
         self.state = next;
         let state = &self.state;
         self.trust
-            .advance(&state.genesis_hash, (row.seq, state.head_hash()), |seq| {
-                state.hash_at(seq)
+            .advance(
+                &state.genesis_hash,
+                (row.seq, state.head_hash()),
+                &state.hashes,
+            )
+            .map_err(|cause| StoreError::CommittedTrustNotAdvanced {
+                seq: row.seq,
+                cause: Box::new(cause),
             })?;
         Ok(row.seq)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use envs_crypto::identity::Identity;
+
+    use super::{BEFORE_TRUST, Session};
+    use crate::error::StoreError;
+    use crate::trust::TrustStore;
+
+    #[test]
+    fn a_writer_racing_the_open_is_not_a_rollback() {
+        let dir = std::env::temp_dir().join(format!(
+            "envs-store-unit-race-{}-{}",
+            std::process::id(),
+            crate::ids::now()
+        ));
+        let path = dir.join("c.db");
+        let state = dir.join("state");
+        let owner = Rc::new(Identity::generate().unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        drop(Session::create(&path, &owner, "o", TrustStore::new(&state).unwrap()).unwrap());
+
+        // Between this open's replay and its trust update, another writer appends.
+        let (at, store, signer) = (path.clone(), state.clone(), Rc::clone(&owner));
+        BEFORE_TRUST.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                let mut other = Session::open(&at, TrustStore::new(&store).unwrap(), None).unwrap();
+                other.set_create(&signer, "raced", &[]).unwrap();
+            }));
+        });
+        let s = Session::open(&path, TrustStore::new(&state).unwrap(), None).unwrap();
+        assert!(s.state().set_by_name("raced").is_some());
+        drop(s);
+
+        // A record past what the file holds is still a rollback after the one re-read.
+        let genesis = {
+            let s = Session::open(&path, TrustStore::new(&state).unwrap(), None).unwrap();
+            s.state().genesis_hash
+        };
+        let store = state.clone();
+        BEFORE_TRUST.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                TrustStore::new(&store)
+                    .unwrap()
+                    .reset(&genesis, 9, &[1; 32])
+                    .unwrap();
+            }));
+        });
+        assert!(matches!(
+            Session::open(&path, TrustStore::new(&state).unwrap(), None),
+            Err(StoreError::Rollback { last_seq: 9, .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
