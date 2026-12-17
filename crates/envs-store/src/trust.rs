@@ -207,7 +207,7 @@ impl TrustStore {
             let _ = fs::remove_file(&temp);
         }
         written?;
-        fs::File::open(&self.dir)?.sync_all()?;
+        platform::sync_dir(&self.dir)?;
         Ok(())
     }
 

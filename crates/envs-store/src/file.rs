@@ -451,6 +451,6 @@ mod tests {
         assert_eq!(mode, "wal");
         assert!(same_file_no_wal(&conn_a, &a, id_a).is_err());
         drop((conn_a, conn_b));
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -476,6 +476,6 @@ mod tests {
             Session::open(&path, TrustStore::new(&state).unwrap(), None),
             Err(StoreError::Rollback { last_seq: 9, .. })
         ));
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

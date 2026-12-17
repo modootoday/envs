@@ -44,6 +44,23 @@ pub fn open_to_others(meta: &Metadata) -> bool {
     }
 }
 
+/// Makes a rename inside `dir` durable. Only Unix needs, and allows, opening a directory
+/// for this; elsewhere the rename itself is the last step.
+///
+/// # Errors
+/// When the directory cannot be opened or synced.
+pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
 /// Device and inode where the system has them, so a path can be checked to still name the
 /// same file; elsewhere the caller re-reads the header instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
