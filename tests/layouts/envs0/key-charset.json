@@ -1,0 +1,18 @@
+{
+ "dialect": "envs0",
+ "reference": "@modootoday/envs@0.6.0",
+ "node": "v22.23.4",
+ "ok": false,
+ "values": [
+  ["1X","2"],
+  ["a.b-c_d","1"]
+ ],
+ "findings": [
+  [3,"invalid-key"],
+  [4,"invalid-key"]
+ ],
+ "entries": [
+  ["a.b-c_d",1,1,"bare",false],
+  ["1X",2,2,"bare",false]
+ ]
+}

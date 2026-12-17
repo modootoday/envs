@@ -1,0 +1,71 @@
+//! Parsing stays linear: shapes that made the regex walk quadratic parse quickly. A release
+//! build parses a megabyte; a debug build, about four times slower, a quarter of one. The
+//! bound is loose for loaded CI machines; the old scanner took 89 s at 256 KB.
+
+use std::time::{Duration, Instant};
+
+use envs_ingest::Dialect;
+
+const SIZE: usize = if cfg!(debug_assertions) {
+    1 << 18
+} else {
+    1 << 20
+};
+const BOUND: Duration = Duration::from_secs(2);
+
+fn repeat(head: &str, unit: &str, tail: &str) -> String {
+    let mut out = String::with_capacity(SIZE + head.len() + tail.len() + unit.len());
+    out.push_str(head);
+    while out.len() < SIZE {
+        out.push_str(unit);
+    }
+    out.push_str(tail);
+    out
+}
+
+fn shapes() -> Vec<(&'static str, String)> {
+    vec![
+        ("blank lines then junk", repeat("", "\n", "!")),
+        ("space lines", repeat("", " \n", "")),
+        ("quote openers", repeat("A=", "'a\n", "")),
+        (
+            "quote openers across U+2028",
+            repeat("A=", "'a\u{2028}", ""),
+        ),
+        ("escaped quotes", repeat("A='", "\\'", "x")),
+        ("unclosed quote lines", repeat("", "A='x\n", "")),
+        ("separators without values", repeat("", "A:\n", "")),
+        ("keys without separators", repeat("", "A \n", "")),
+    ]
+}
+
+#[test]
+fn large_inputs_parse_in_linear_time() {
+    let mut report = Vec::new();
+    for (name, input) in shapes() {
+        for dialect in Dialect::ALL {
+            let started = Instant::now();
+            let doc = dialect.parse(input.as_bytes()).expect("parse");
+            let took = started.elapsed();
+            assert_eq!(doc.to_bytes().len(), input.len());
+            report.push(format!("{dialect:?} {name}: {took:?}"));
+            assert!(took < BOUND, "{dialect:?} {name} took {took:?}");
+        }
+    }
+    println!("{}", report.join("\n"));
+}
+
+#[test]
+fn removing_a_key_repeated_on_every_other_line_stays_linear() {
+    let input = repeat("", "A=1\n!!!\n", "");
+    let mut report = Vec::new();
+    for dialect in Dialect::ALL {
+        let mut doc = dialect.parse(input.as_bytes()).expect("parse");
+        let started = Instant::now();
+        assert_eq!(doc.remove("A"), Ok(true), "{dialect:?}");
+        let took = started.elapsed();
+        report.push(format!("{dialect:?} remove: {took:?}"));
+        assert!(took < BOUND, "{dialect:?} remove took {took:?}");
+    }
+    println!("{}", report.join("\n"));
+}

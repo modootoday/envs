@@ -1,0 +1,9 @@
+{
+ "dialect": "node-parseenv",
+ "reference": "node:util.parseEnv",
+ "node": "v22.23.4",
+ "values": [
+  ["A","x\nB=2\nC="]
+ ],
+ "findings": []
+}

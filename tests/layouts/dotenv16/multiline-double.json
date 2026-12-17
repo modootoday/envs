@@ -1,0 +1,10 @@
+{
+ "dialect": "dotenv16",
+ "reference": "dotenv@16.3.1",
+ "node": "v22.23.4",
+ "values": [
+  ["A","l1\nl2"],
+  ["B","2"]
+ ],
+ "findings": []
+}

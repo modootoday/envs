@@ -1,0 +1,12 @@
+{
+ "dialect": "node-parseenv",
+ "reference": "node:util.parseEnv",
+ "node": "v22.23.4",
+ "values": [
+  ["A","1"]
+ ],
+ "findings": [
+  [1,"skipped-line"],
+  [2,"skipped-line"]
+ ]
+}
