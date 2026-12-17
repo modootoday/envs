@@ -89,12 +89,13 @@ fn check(dialect: Dialect, name: &str, input: &[u8], expected: &Json) -> Vec<Str
             .iter()
             .map(|e| {
                 format!(
-                    "{} {} {} {} {}",
+                    "{} {} {} {} {} {:?}",
                     e.key(),
                     e.lines().first,
                     e.lines().last,
                     e.quote().name(),
-                    e.exported()
+                    e.exported(),
+                    e.scope()
                 )
             })
             .collect();
@@ -103,19 +104,48 @@ fn check(dialect: Dialect, name: &str, input: &[u8], expected: &Json) -> Vec<Str
             .iter()
             .map(|e| {
                 let e = e.arr();
+                let scope = match e.get(5) {
+                    None | Some(Json::Null) => None,
+                    Some(s) => Some(s.str()),
+                };
                 format!(
-                    "{} {} {} {} {}",
+                    "{} {} {} {} {} {:?}",
                     e[0].str(),
                     e[1].num(),
                     e[2].num(),
                     e[3].str(),
-                    e[4].bool()
+                    e[4].bool(),
+                    scope
                 )
             })
             .collect();
         if got != want {
             problems.push(format!("{name}: entries {got:?} != {want:?}"));
         }
+    }
+    if let Some(includes) = expected.get("includes") {
+        let got: Vec<String> = doc
+            .includes()
+            .iter()
+            .map(|i| format!("{} {:?} {}", i.line(), i.path(), i.required()))
+            .collect();
+        let want: Vec<String> = includes
+            .arr()
+            .iter()
+            .map(|i| {
+                let i = i.arr();
+                let path = match &i[1] {
+                    Json::Null => None,
+                    p => Some(p.str()),
+                };
+                format!("{} {:?} {}", i[0].num(), path, i[2].bool())
+            })
+            .collect();
+        if got != want {
+            problems.push(format!("{name}: includes {got:?} != {want:?}"));
+        }
+    } else if !doc.includes().is_empty() {
+        problems.push(format!("{name}: unexpected includes"));
     }
     // The 0.x reader reports ok for a reserved key; only the reading above drops it.
     let refused = doc
@@ -130,22 +160,32 @@ fn check(dialect: Dialect, name: &str, input: &[u8], expected: &Json) -> Vec<Str
     problems
 }
 
+/// The file extension of a corpus input.
+fn input_extension(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::EnvrcLiteral => "envrc",
+        Dialect::DevcontainerJson => "jsonc",
+        _ => "env",
+    }
+}
+
 fn run_cases(dialect: Dialect) -> usize {
     let dir = corpus_dir().join(dialect.name());
+    let extension = input_extension(dialect);
     let mut names: Vec<String> = fs::read_dir(&dir)
         .expect("corpus directory")
         .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
         .filter(|n| {
             std::path::Path::new(n)
                 .extension()
-                .is_some_and(|e| e == "env")
+                .is_some_and(|e| e == extension)
         })
         .collect();
     names.sort();
     let mut problems = Vec::new();
     for name in &names {
         let input = fs::read(dir.join(name)).expect("input");
-        let stem = name.trim_end_matches(".env");
+        let stem = &name[..name.len() - extension.len() - 1];
         let expected =
             parse(&fs::read_to_string(dir.join(format!("{stem}.json"))).expect("expected file"));
         assert_eq!(expected.get("dialect").map(Json::str), Some(dialect.name()));
@@ -270,6 +310,16 @@ fn direnv_dotenv_matches_direnv() {
 #[test]
 fn systemd_matches_env_file_c() {
     assert!(run_cases(Dialect::Systemd) >= 40);
+}
+
+#[test]
+fn envrc_literal_matches_direnv() {
+    assert!(run_cases(Dialect::EnvrcLiteral) >= 40);
+}
+
+#[test]
+fn devcontainer_json_matches_jsonc_parser() {
+    assert!(run_cases(Dialect::DevcontainerJson) >= 40);
 }
 
 #[test]

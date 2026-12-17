@@ -1,0 +1,20 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "the last property wins (parser.ts parse onObjectProperty)",
+ "ok": false,
+ "values": [
+  [
+   "B",
+   "new"
+  ]
+ ],
+ "findings": [
+  [
+   2,
+   "skipped-line"
+  ]
+ ],
+ "verified": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it"
+}

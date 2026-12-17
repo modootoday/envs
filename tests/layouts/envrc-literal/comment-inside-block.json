@@ -1,0 +1,29 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "a comment line inside a block is still a comment",
+ "ok": false,
+ "values": [
+  [
+   "A",
+   "1"
+  ]
+ ],
+ "findings": [
+  [
+   1,
+   "not-readable"
+  ],
+  [
+   3,
+   "not-readable"
+  ],
+  [
+   4,
+   "not-readable"
+  ]
+ ],
+ "includes": [],
+ "verified": "direnv v2.38.2 stdlib under bash 5.1.16, 5.2.37 and 5.3.20"
+}

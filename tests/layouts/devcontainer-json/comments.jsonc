@@ -1,0 +1,7 @@
+// top
+{
+  /* block */ "containerEnv": { // env
+    "A": "1", // one
+    /* two */ "B": "2"
+  }
+}

@@ -1,0 +1,37 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "CR and LF are line breaks",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "entries": [
+  [
+   "A",
+   3,
+   3,
+   "double",
+   false,
+   "containerEnv"
+  ],
+  [
+   "B",
+   4,
+   4,
+   "double",
+   false,
+   "containerEnv"
+  ]
+ ],
+ "verified": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it"
+}

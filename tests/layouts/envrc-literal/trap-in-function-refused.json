@@ -1,0 +1,14 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "dropping the EXIT trap keeps direnv from getting the environment",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "includes": [],
+ "error": [
+  2,
+  "unconfirmed"
+ ]
+}

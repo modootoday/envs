@@ -1,0 +1,7 @@
+{
+  // c
+  "containerEnv": {
+    "A": "new",
+    "B": "2"
+  }
+}

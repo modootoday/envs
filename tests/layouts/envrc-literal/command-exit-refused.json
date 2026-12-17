@@ -1,0 +1,14 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "command runs the exit builtin",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "includes": [],
+ "error": [
+  2,
+  "unconfirmed"
+ ]
+}

@@ -1,0 +1,4 @@
+{
+  "containerEnv": {"A": "x\ny", "B": "t\tz", "C": "\u007f"},
+  "remoteEnv": {"D": "x\ny"}
+}

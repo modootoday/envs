@@ -1,0 +1,37 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "containerEnv and remoteEnv (json_reference.md L21-22)",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "entries": [
+  [
+   "A",
+   4,
+   4,
+   "double",
+   false,
+   "containerEnv"
+  ],
+  [
+   "B",
+   7,
+   7,
+   "double",
+   false,
+   "remoteEnv"
+  ]
+ ],
+ "verified": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it"
+}

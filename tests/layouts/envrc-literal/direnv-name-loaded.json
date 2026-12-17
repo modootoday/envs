@@ -1,0 +1,16 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "direnv drops only DIRENV_CONFIG, DIRENV_BASH and DIRENV_IN_ENVRC and sets four others (env_diff.go, rc.go)",
+ "ok": true,
+ "values": [
+  [
+   "DIRENV_LOG_FORMAT",
+   "x"
+  ]
+ ],
+ "findings": [],
+ "includes": [],
+ "verified": "direnv v2.38.2 stdlib under bash 5.1.16, 5.2.37 and 5.3.20"
+}

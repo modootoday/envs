@@ -1,0 +1,14 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "the file is searched past where the lexer stops",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "includes": [],
+ "error": [
+  3,
+  "unconfirmed"
+ ]
+}

@@ -49,9 +49,14 @@ pub enum NodeKind {
     Skipped,
     /// An assignment; the index points into the document's entries.
     Entry(usize),
+    /// envrc: a dotenv call; the index points into the document's includes.
+    Include(usize),
+    /// devcontainer: JSON text outside the environment members.
+    Syntax,
 }
 
-/// A run of whole lines of the source.
+/// A run of the source: whole lines, except in devcontainer-json, where a member of an
+/// environment object and the JSON text around it may share a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
     pub(crate) span: Range<usize>,
@@ -70,8 +75,11 @@ pub struct Entry {
     pub(crate) lines: LineSpan,
     /// Source bytes to replace when the value changes, quotes included.
     pub(crate) value_span: Range<usize>,
-    /// Whole lines the entry occupies, terminator included.
+    /// Whole lines the entry occupies, terminator included; in devcontainer-json, the member
+    /// and its comma, or its whole lines when it has them to itself.
     pub(crate) span: Range<usize>,
+    /// devcontainer-json: the object holding the entry, containerEnv or remoteEnv.
+    pub(crate) scope: Option<&'static str>,
 }
 
 impl Entry {
@@ -101,6 +109,12 @@ impl Entry {
     pub fn lines(&self) -> LineSpan {
         self.lines
     }
+
+    /// devcontainer-json: containerEnv or remoteEnv; None in every other dialect.
+    #[must_use]
+    pub fn scope(&self) -> Option<&'static str> {
+        self.scope
+    }
 }
 
 impl fmt::Debug for Entry {
@@ -115,6 +129,36 @@ impl fmt::Debug for Entry {
     }
 }
 
+/// An envrc line that loads a dotenv file, read without opening the file. The profile layer
+/// decides where the path points and reads it with the direnv-dotenv dialect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Include {
+    pub(crate) line: u32,
+    pub(crate) path: Option<String>,
+    pub(crate) required: bool,
+}
+
+impl Include {
+    #[must_use]
+    pub fn line(&self) -> u32 {
+        self.line
+    }
+
+    /// The literal argument, or None when the call has none and direnv uses .env. The path
+    /// may name a directory, which the stdlib reads as the .env file inside it; the profile
+    /// layer resolves that.
+    #[must_use]
+    pub fn path(&self) -> Option<&str> {
+        self.path.as_deref()
+    }
+
+    /// True for `dotenv`, which fails on a missing file; false for `dotenv_if_exists`.
+    #[must_use]
+    pub fn required(&self) -> bool {
+        self.required
+    }
+}
+
 /// A parsed env file that keeps every byte of its source.
 pub struct Document {
     pub(crate) dialect: Dialect,
@@ -122,6 +166,7 @@ pub struct Document {
     pub(crate) nodes: Vec<Node>,
     pub(crate) entries: Vec<Entry>,
     pub(crate) findings: Vec<Finding>,
+    pub(crate) includes: Vec<Include>,
     /// Findings raised by edits; kept across the re-parse each edit does.
     pub(crate) edit_findings: Vec<Finding>,
 }
@@ -132,7 +177,8 @@ impl Document {
         self.dialect
     }
 
-    /// Every assignment in file order, duplicates included.
+    /// Every assignment in file order, duplicates included. devcontainer-json lists the
+    /// members of containerEnv before those of remoteEnv, which win for remote processes.
     #[must_use]
     pub fn entries(&self) -> &[Entry] {
         &self.entries
@@ -158,6 +204,12 @@ impl Document {
             }
         }
         out
+    }
+
+    /// envrc: the dotenv calls envs read, in file order; empty for every other dialect.
+    #[must_use]
+    pub fn includes(&self) -> &[Include] {
+        &self.includes
     }
 
     /// Nodes in source order; together they cover the whole source.
@@ -198,6 +250,7 @@ impl fmt::Debug for Document {
             .field("bytes", &self.source.len())
             .field("entries", &self.entries)
             .field("findings", &self.findings())
+            .field("includes", &self.includes.len())
             .finish_non_exhaustive()
     }
 }

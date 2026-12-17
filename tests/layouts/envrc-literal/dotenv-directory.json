@@ -1,0 +1,17 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "stdlib.sh dotenv reads sub/.env when sub is a directory; the path is recorded as written",
+ "ok": true,
+ "values": [],
+ "findings": [],
+ "includes": [
+  [
+   1,
+   "sub",
+   true
+  ]
+ ],
+ "verified": "direnv v2.38.2 stdlib under bash 5.1.16, 5.2.37 and 5.3.20"
+}

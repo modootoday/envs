@@ -10,6 +10,17 @@ use envs_ingest::{Dialect, Document, EditError, FindingCode, QuoteStyle};
 /// The dialects of JavaScript readers, which drop the reserved key.
 const JS: [Dialect; 3] = [Dialect::Dotenv16, Dialect::NodeParseEnv, Dialect::Envs0];
 
+/// The dialects that read KEY=value lines, which the shared tests below write.
+const LINE_DIALECTS: [Dialect; 7] = [
+    Dialect::Dotenv16,
+    Dialect::NodeParseEnv,
+    Dialect::Envs0,
+    Dialect::Compose,
+    Dialect::ComposeRaw,
+    Dialect::DirenvDotenv,
+    Dialect::Systemd,
+];
+
 /// The dialects whose reference ends a line at a lone CR.
 const LONE_CR: [Dialect; 4] = [
     Dialect::Dotenv16,
@@ -79,7 +90,7 @@ fn set_falls_back_to_the_plainest_style_with_a_finding() {
 
 #[test]
 fn set_appends_with_the_file_line_ending() {
-    for dialect in Dialect::ALL {
+    for dialect in LINE_DIALECTS {
         let mut d = doc(dialect, "A=1\r\n");
         d.set("B", "2").expect("append");
         assert_eq!(printed(&d), "A=1\r\nB=2\r\n", "{dialect:?}");
@@ -103,7 +114,7 @@ fn set_appends_with_the_dominant_line_ending_including_lone_cr() {
         d.set("NEW", "v").expect("append");
         assert_eq!(printed(&d), "A=1\rB=2\rNEW=v\r", "{dialect:?}");
     }
-    for dialect in Dialect::ALL {
+    for dialect in LINE_DIALECTS {
         let mut d = doc(dialect, "A=1\nB=2\r\nC=3\r\n");
         d.set("NEW", "v").expect("append");
         assert_eq!(printed(&d), "A=1\nB=2\r\nC=3\r\nNEW=v\r\n", "{dialect:?}");
@@ -184,7 +195,7 @@ fn set_rewrites_the_winning_duplicate_only() {
 
 #[test]
 fn remove_drops_every_assignment_of_the_key() {
-    for dialect in Dialect::ALL {
+    for dialect in LINE_DIALECTS {
         let mut d = doc(dialect, "A=1\n# c\nB=2\r\nA=3\n");
         assert_eq!(d.remove("A"), Ok(true));
         assert_eq!(printed(&d), "# c\nB=2\r\n", "{dialect:?}");
@@ -319,9 +330,14 @@ fn corpus_edits_round_trip() {
     let mut done = 0;
     for dialect in Dialect::ALL {
         let dir = corpus_dir().join(dialect.name());
+        let extension = match dialect {
+            Dialect::EnvrcLiteral => "envrc",
+            Dialect::DevcontainerJson => "jsonc",
+            _ => "env",
+        };
         for item in fs::read_dir(&dir).expect("corpus") {
             let path = item.expect("entry").path();
-            if path.extension().and_then(|e| e.to_str()) != Some("env") {
+            if path.extension().and_then(|e| e.to_str()) != Some(extension) {
                 continue;
             }
             let bytes = fs::read(&path).expect("input");
@@ -382,4 +398,171 @@ fn assert_reads(
             other.key()
         );
     }
+}
+
+#[test]
+fn envrc_writes_single_quotes_with_the_escaped_quote_form() {
+    let mut d = doc(
+        Dialect::EnvrcLiteral,
+        "# c\nexport A=plain # keep\nexport B='x'\n",
+    );
+    d.set("A", "next").expect("set");
+    assert_eq!(printed(&d), "# c\nexport A=next # keep\nexport B='x'\n");
+    assert_eq!(codes(&d), []);
+    d.set("A", "it's $HOME").expect("set");
+    assert_eq!(
+        printed(&d),
+        "# c\nexport A='it'\\''s $HOME' # keep\nexport B='x'\n"
+    );
+    assert_eq!(codes(&d), [(2, FindingCode::QuoteStyleChanged)]);
+    d.set("B", "''").expect("set");
+    assert_eq!(
+        printed(&d),
+        "# c\nexport A='it'\\''s $HOME' # keep\nexport B=\\'\\'\n"
+    );
+    assert_eq!(d.get("B").map(|e| e.value().as_str()), Some("''"));
+    assert_eq!(d.set("A", "a\0b"), Err(EditError::Unrepresentable));
+}
+
+#[test]
+fn envrc_appends_export_lines_and_refuses_special_names() {
+    let mut d = doc(Dialect::EnvrcLiteral, "dotenv .env.local\nexport A=1");
+    d.set("NEW", "two words").expect("append");
+    assert_eq!(
+        printed(&d),
+        "dotenv .env.local\nexport A=1\nexport NEW='two words'\n"
+    );
+    assert_eq!(d.includes().len(), 1);
+    for key in ["PWD", "SHLVL", "DIRENV_DIR", "BASH_FUNC_x", "1A", "A-B"] {
+        assert_eq!(d.set(key, "x"), Err(EditError::InvalidKey), "{key}");
+    }
+}
+
+#[test]
+fn envrc_never_rewrites_a_line_it_did_not_take() {
+    let text = "A=1\nexport B=$(date)\nexport C=3\n";
+    let mut d = doc(Dialect::EnvrcLiteral, text);
+    assert_eq!(
+        codes(&d),
+        [(1, FindingCode::NotReadable), (2, FindingCode::NotReadable)]
+    );
+    assert_eq!(d.remove("B"), Ok(false));
+    assert_eq!(printed(&d), text);
+    d.set("C", "4").expect("set");
+    assert_eq!(printed(&d), "A=1\nexport B=$(date)\nexport C=4\n");
+}
+
+#[test]
+fn devcontainer_rewrites_only_the_string_literal() {
+    let text = "{\n  // c\n  \"containerEnv\": { \"A\": \"1\", \"B\": \"${localEnv:X}\" },\n}\n";
+    let mut d = doc(Dialect::DevcontainerJson, text);
+    d.set("A", "q\"b\\s\n\t\u{1}\u{fc}").expect("set");
+    assert_eq!(
+        printed(&d),
+        "{\n  // c\n  \"containerEnv\": { \"A\": \"q\\\"b\\\\s\\n\\t\\u0001\u{fc}\", \"B\": \"${localEnv:X}\" },\n}\n"
+    );
+    // Written as escapes, but the Compose and feature paths of the CLI alter them.
+    assert_eq!(codes(&d), [(3, FindingCode::AlteredByTool)]);
+    d.set("A", "plain").expect("set");
+    assert_eq!(codes(&d), []);
+    assert_eq!(
+        d.get("B").map(|e| e.value().as_str()),
+        Some("${localEnv:X}")
+    );
+    // The CLI substitutes variables in every string, so a written one would not stay literal.
+    assert_eq!(d.set("A", "${localEnv:Y}"), Err(EditError::Unrepresentable));
+    assert_eq!(d.set("NEW", "v"), Err(EditError::Unsupported));
+}
+
+#[test]
+fn devcontainer_removes_members_in_both_objects() {
+    let text = "{\"remoteEnv\": {\"A\": \"r\"},\n \"containerEnv\": {\"B\": \"1\", \"A\": \"c\"}}";
+    let mut d = doc(Dialect::DevcontainerJson, text);
+    assert_eq!(
+        d.entries()
+            .iter()
+            .map(envs_ingest::Entry::scope)
+            .collect::<Vec<_>>(),
+        [
+            Some("containerEnv"),
+            Some("containerEnv"),
+            Some("remoteEnv")
+        ]
+    );
+    assert_eq!(d.get("A").map(|e| e.value().as_str()), Some("r"));
+    assert_eq!(d.remove("A"), Ok(true));
+    // JSONC allows the trailing comma the removal leaves.
+    assert_eq!(
+        printed(&d),
+        "{\"remoteEnv\": {},\n \"containerEnv\": {\"B\": \"1\", }}"
+    );
+}
+
+#[test]
+fn devcontainer_sets_the_key_in_both_objects() {
+    let text = "{\"containerEnv\": {\"A\": \"c\", \"B\": \"2\"},\n \"remoteEnv\": {\"A\": \"r\"}}";
+    let mut d = doc(Dialect::DevcontainerJson, text);
+    d.set("A", "x").expect("set");
+    // The container keeps containerEnv, so a value left there would stay old.
+    assert_eq!(
+        printed(&d),
+        "{\"containerEnv\": {\"A\": \"x\", \"B\": \"2\"},\n \"remoteEnv\": {\"A\": \"x\"}}"
+    );
+    let values: Vec<_> = d
+        .entries()
+        .iter()
+        .map(|e| (e.key().to_owned(), e.value().as_str().to_owned(), e.scope()))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("A".to_owned(), "x".to_owned(), Some("containerEnv")),
+            ("B".to_owned(), "2".to_owned(), Some("containerEnv")),
+            ("A".to_owned(), "x".to_owned(), Some("remoteEnv")),
+        ]
+    );
+    // An earlier duplicate inside one object is overridden there, so it stays as written.
+    let mut d = doc(
+        Dialect::DevcontainerJson,
+        "{\"containerEnv\": {\"A\": \"1\", \"A\": \"2\"}}",
+    );
+    d.set("A", "3").expect("set");
+    assert_eq!(
+        printed(&d),
+        "{\"containerEnv\": {\"A\": \"1\", \"A\": \"3\"}}"
+    );
+}
+
+#[test]
+fn devcontainer_removes_a_member_with_trivia_before_its_comma() {
+    for (text, want) in [
+        (
+            "{\"containerEnv\": {\"A\": \"1\" /* c */, \"B\": \"2\"}}",
+            "{\"containerEnv\": {\"B\": \"2\"}}",
+        ),
+        (
+            "{\"containerEnv\": {\"A\": \"1\"\n  , \"B\": \"2\"}}",
+            "{\"containerEnv\": {\"B\": \"2\"}}",
+        ),
+        (
+            "{\"containerEnv\": {\"A\": \"1\" // c\n  , \"B\": \"2\"}}",
+            "{\"containerEnv\": {\"B\": \"2\"}}",
+        ),
+    ] {
+        let mut d = doc(Dialect::DevcontainerJson, text);
+        assert_eq!(d.remove("A"), Ok(true), "{text:?}");
+        assert_eq!(printed(&d), want);
+    }
+}
+
+#[test]
+fn devcontainer_keeps_an_earlier_duplicate_object_as_text() {
+    let text = "{\"containerEnv\": {\"A\": 1},\n\"containerEnv\": {\"B\": \"2\"}}";
+    let mut d = doc(Dialect::DevcontainerJson, text);
+    assert_eq!(codes(&d), [(1, FindingCode::SkippedLine)]);
+    d.set("B", "3").expect("set");
+    assert_eq!(
+        printed(&d),
+        "{\"containerEnv\": {\"A\": 1},\n\"containerEnv\": {\"B\": \"3\"}}"
+    );
 }

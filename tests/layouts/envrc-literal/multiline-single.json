@@ -1,0 +1,36 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "bash(1) QUOTING: single quotes keep a newline",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "l1\nl2"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "includes": [],
+ "entries": [
+  [
+   "A",
+   1,
+   2,
+   "single",
+   true
+  ],
+  [
+   "B",
+   3,
+   3,
+   "bare",
+   true
+  ]
+ ],
+ "verified": "direnv v2.38.2 stdlib under bash 5.1.16, 5.2.37 and 5.3.20"
+}

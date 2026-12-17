@@ -308,6 +308,7 @@ fn entry(
         },
         value_span,
         span,
+        scope: None,
     }
 }
 

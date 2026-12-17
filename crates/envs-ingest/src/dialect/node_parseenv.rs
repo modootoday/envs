@@ -116,6 +116,7 @@ pub(super) fn parse(text: &str) -> Document {
                 },
                 value_span: edit,
                 span: line_start(src, first, Terminators::Lf)..line_end(src, last, Terminators::Lf),
+                scope: None,
             }
         })
         .collect();

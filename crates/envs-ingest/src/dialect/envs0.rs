@@ -110,6 +110,7 @@ pub(super) fn parse(text: &str) -> Document {
             },
             value_span: folded.bytes(&scan.edit),
             span: folded.bytes(&(i..after)),
+            scope: None,
         });
         i = after;
         line = end_line + 1;

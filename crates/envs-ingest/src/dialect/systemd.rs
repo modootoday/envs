@@ -374,6 +374,7 @@ impl Out<'_> {
             lines,
             value_span: from..to,
             span,
+            scope: None,
         });
     }
 }

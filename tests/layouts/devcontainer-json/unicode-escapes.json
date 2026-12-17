@@ -1,0 +1,19 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "\\u escapes are UTF-16 units; a pair makes one character",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "\u00e9\ud83d\ude00"
+  ],
+  [
+   "B",
+   "A"
+  ]
+ ],
+ "findings": [],
+ "verified": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it"
+}

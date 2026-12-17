@@ -1,0 +1,32 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "the Compose and feature paths of the CLI do not pass containerEnv control characters unchanged (dockerCompose.ts, containerFeaturesConfiguration.ts); remoteEnv is applied by the CLI itself",
+ "ok": false,
+ "values": [
+  [
+   "A",
+   "x\ny"
+  ],
+  [
+   "B",
+   "t\tz"
+  ],
+  [
+   "C",
+   "\u007f"
+  ],
+  [
+   "D",
+   "x\ny"
+  ]
+ ],
+ "findings": [
+  [
+   2,
+   "altered-by-tool"
+  ]
+ ],
+ "verified": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it"
+}

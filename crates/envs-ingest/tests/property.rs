@@ -4,11 +4,13 @@
 use envs_ingest::{Dialect, ParseError};
 
 /// Dialects whose reference fails on some inputs, or whose reading of them is unconfirmed.
-const STRICT: [Dialect; 4] = [
+const STRICT: [Dialect; 6] = [
     Dialect::Compose,
     Dialect::ComposeRaw,
     Dialect::DirenvDotenv,
     Dialect::Systemd,
+    Dialect::EnvrcLiteral,
+    Dialect::DevcontainerJson,
 ];
 
 /// xorshift64*: enough spread for input generation, no extra crate.
@@ -30,9 +32,9 @@ impl Rng {
 }
 
 /// Inputs each dialect accepted, in the order of `Dialect::ALL`, less a margin. Measured at
-/// 4000 inputs: 3916 for each JavaScript dialect and for systemd, 317 for compose, 1025 for
-/// compose-raw and 202 for direnv-dotenv, whose line pattern most random lines fail.
-const FLOORS: [usize; 7] = [3800, 3800, 3800, 280, 950, 180, 3800];
+/// 4000: 3916 for the JavaScript dialects, systemd and envrc-literal, 317 compose, 1025
+/// compose-raw, 202 direnv-dotenv, and none for devcontainer-json, tested on JSON below.
+const FLOORS: [usize; 9] = [3800, 3800, 3800, 280, 950, 180, 3800, 3800, 0];
 
 const ATOMS: [&[u8]; 40] = [
     b"A",
@@ -92,7 +94,7 @@ fn input(rng: &mut Rng) -> Vec<u8> {
 #[test]
 fn print_parse_is_identity_on_random_inputs() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    let mut accepted = [0usize; 7];
+    let mut accepted = [0usize; 9];
     for _ in 0..4000 {
         let bytes = input(&mut rng);
         for (slot, dialect) in Dialect::ALL.into_iter().enumerate() {
@@ -130,4 +132,104 @@ fn print_parse_is_identity_on_random_inputs() {
         println!("{dialect:?} accepted {n}");
         assert!(n >= floor, "{dialect:?} accepted {n}, below {floor}");
     }
+}
+
+/// devcontainer.json inputs: an object holding environment objects and other members, with
+/// trivia between tokens, a trailing comma now and then, and in a quarter one byte changed.
+fn json_input(rng: &mut Rng) -> Vec<u8> {
+    const TRIVIA: [&str; 7] = ["", " ", "\n", "\r\n", "\t", "// c\n", "/* c */"];
+    const NAMES: [&str; 4] = [
+        "\"containerEnv\"",
+        "\"remoteEnv\"",
+        "\"image\"",
+        "\"customizations\"",
+    ];
+    const KEYS: [&str; 6] = [
+        "\"A\"",
+        "\"B\"",
+        "\"__proto__\"",
+        "\"x y\"",
+        "\"\\u00e9\"",
+        "\"\"",
+    ];
+    const VALUES: [&str; 8] = [
+        "\"1\"",
+        "\"\"",
+        "\"a b\"",
+        "\"\\n\\\"\"",
+        "\"${localEnv:X}\"",
+        "\"\\uD83D\\uDE00\"",
+        "null",
+        "2",
+    ];
+    let mut out = String::from("{");
+    for i in 0..rng.below(4) {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(TRIVIA[rng.below(TRIVIA.len())]);
+        out.push_str(NAMES[rng.below(NAMES.len())]);
+        out.push(':');
+        out.push_str(TRIVIA[rng.below(TRIVIA.len())]);
+        out.push('{');
+        let members = rng.below(4);
+        for j in 0..members {
+            if j > 0 {
+                out.push(',');
+            }
+            out.push_str(TRIVIA[rng.below(TRIVIA.len())]);
+            out.push_str(KEYS[rng.below(KEYS.len())]);
+            out.push(':');
+            out.push_str(VALUES[rng.below(VALUES.len())]);
+            out.push_str(TRIVIA[rng.below(TRIVIA.len())]);
+        }
+        if members > 0 && rng.below(3) == 0 {
+            out.push(',');
+        }
+        out.push_str(TRIVIA[rng.below(TRIVIA.len())]);
+        out.push('}');
+    }
+    out.push_str(TRIVIA[rng.below(TRIVIA.len())]);
+    out.push('}');
+    let mut bytes = out.into_bytes();
+    if rng.below(4) == 0 {
+        let at = rng.below(bytes.len());
+        bytes[at] = b"{}[],:\"/\\ x"[rng.below(11)];
+    }
+    bytes
+}
+
+/// Accepted JSON inputs at this seed, less a margin: 2532 were measured.
+const JSON_FLOOR: usize = 2400;
+
+#[test]
+fn devcontainer_round_trips_and_edits_random_json() {
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut accepted = 0;
+    let dialect = Dialect::DevcontainerJson;
+    for _ in 0..4000 {
+        let bytes = json_input(&mut rng);
+        let Ok(doc) = dialect.parse(&bytes) else {
+            continue;
+        };
+        accepted += 1;
+        assert_eq!(*dialect.print(&doc), bytes, "{bytes:?}");
+        let keys: Vec<String> = doc.resolved().iter().map(|e| e.key().to_owned()).collect();
+        for key in &keys {
+            let mut edited = dialect.parse(&bytes).expect("parse");
+            edited.set(key, "v w").expect("set");
+            let reread = dialect.parse(&dialect.print(&edited)).expect("reparse");
+            assert_eq!(reread.get(key).map(|e| e.value().as_str()), Some("v w"));
+            let mut edited = dialect.parse(&bytes).expect("parse");
+            assert_eq!(edited.remove(key), Ok(true), "{bytes:?}");
+            let reread = dialect.parse(&dialect.print(&edited)).expect("reparse");
+            assert!(reread.get(key).is_none(), "{bytes:?}");
+            assert_eq!(reread.resolved().len() + 1, keys.len(), "{bytes:?}");
+        }
+    }
+    println!("devcontainer-json accepted {accepted}");
+    assert!(
+        accepted >= JSON_FLOOR,
+        "accepted {accepted}, below {JSON_FLOOR}"
+    );
 }

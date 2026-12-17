@@ -12,7 +12,7 @@ mod quote;
 mod text;
 mod tile;
 
-pub use cst::{Document, Entry, LineSpan, Node, NodeKind, QuoteStyle};
+pub use cst::{Document, Entry, Include, LineSpan, Node, NodeKind, QuoteStyle};
 pub use dialect::{Dialect, ParseError};
 pub use edit::EditError;
 pub use finding::{Finding, FindingCode};

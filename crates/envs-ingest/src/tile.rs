@@ -103,6 +103,7 @@ pub(crate) fn assemble(
         nodes,
         entries,
         findings,
+        includes: Vec::new(),
         edit_findings: Vec::new(),
     }
 }

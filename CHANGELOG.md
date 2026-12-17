@@ -106,3 +106,20 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   Windows Credential Manager, and the pure-Rust zbus Secret Service client on Linux; no tokio,
   no libdbus) behind the `envs-cli` feature `os-keychain`, on by default for the binary only;
   `envs-core`, `envs-crypto`, `envs-store` and `envs-wasm` do not depend on it.
+- `envs-ingest` layout dialects `envrc-literal` and `devcontainer-json`. `envrc-literal`
+  never runs an `.envrc`: it takes top-level `export NAME=WORD` lines whose word is literal
+  (plain bytes, single-quoted runs, `\'`), and records `dotenv` and `dotenv_if_exists` calls
+  with a literal path as includes (`Document::includes`) without reading them. Every other
+  line is kept and reported as `not-readable`; an exported bash or direnv special name is
+  reported as `special-variable`. A file that can make direnv load nothing (`exit`, `exec`,
+  `trap`, `kill`, `strict_env`, `return` outside a function, or `set` turning on errexit,
+  nounset or noexec, also after `builtin`, `command` or `eval`) is refused. Edits rewrite
+  only taken lines, in single quotes with `'\''` where needed.
+  `devcontainer-json` reads `containerEnv` and `remoteEnv` as the Dev Containers CLI 0.93.0
+  reads them with jsonc-parser 3.3.1 (comments and trailing commas), keeps every byte, and
+  leaves `${localEnv:...}` and the other variables as written; each entry records its object
+  (`Entry::scope`); a `containerEnv` value with a control character is reported as
+  `altered-by-tool`. Setting a key rewrites its string literal in each object that holds
+  it; adding a key returns the new `EditError::Unsupported`. New finding codes:
+  `not-readable`, `special-variable`, `invalid-json`, `invalid-value`, `altered-by-tool`. The conformance cases are checked against direnv's stdlib
+  under bash 5.1, 5.2 and 5.3, and against jsonc-parser under Node.js.

@@ -1,0 +1,9 @@
+{
+  "image": "x",
+  "containerEnv": {
+    "A": "1"
+  },
+  "remoteEnv": {
+    "B": "2"
+  }
+}
