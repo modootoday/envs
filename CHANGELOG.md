@@ -78,3 +78,16 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 - Passphrases and recovery codes are read without echo from the terminal through `rpassword`
   7.5.5 (the CLI's only new dependency, with `rtoolbox`), or one per line from piped standard
   input; never from the arguments.
+- OS keychain copy of an identity (identity file format, section 8): service `envs`, account
+  `identity-v1:<fingerprint>`, secret the 136-byte plain identity file encoding. A convenience
+  copy, never the only one. `envs identity keychain add [--force-plain] <identity file>` stores
+  it after opening the file (and reads it back), `envs identity keychain remove <fingerprint>`
+  deletes it, and `--identity keychain:<fingerprint>` uses it where an identity file is taken;
+  the reader decodes and checks the keys and refuses an entry whose fingerprint differs.
+  Without a usable keychain (a headless machine or CI without a Secret Service session, a
+  locked store, or a build without it) these commands fail and name the identity file,
+  `ENVS_KEK` and recovery codes instead; nothing falls back silently.
+- The keychain uses `keyring` 4.2.0 (`v1`: Keychain Services, the Windows Credential Manager,
+  and the pure-Rust zbus Secret Service client on Linux; no tokio, no libdbus) behind the
+  `envs-cli` feature `os-keychain`, on by default for the binary only; `envs-core`,
+  `envs-crypto`, `envs-store` and `envs-wasm` do not depend on it.
