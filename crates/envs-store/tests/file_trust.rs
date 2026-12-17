@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Temp, catalog_path, ident, world};
-use envs_store::{Catalog, ReadError, Selector, Session, StoreError, TrustStore, Unlock};
+use envs_store::{Catalog, ReadError, Selector, Session, StoreError, Unlock};
 use rusqlite::{Connection, params};
 
 const NOW: &str = "2026-12-17T00:00:00.000Z";
@@ -178,7 +178,8 @@ fn trust_records_are_private_locked_and_never_move_backward() {
     let store = w.temp.trust("state");
     let at = |seq: u64| hashes.get(usize::try_from(seq).ok()? - 1).copied();
     let chain = hashes.as_slice();
-    let last = |store: &TrustStore| store.load(&genesis).unwrap().unwrap().last.unwrap();
+    let last =
+        |store: &envs_store::TrustStore| store.load(&genesis).unwrap().unwrap().last.unwrap();
     store
         .advance(&genesis, (head - 1, at(head - 1).unwrap()), chain)
         .unwrap();
@@ -216,11 +217,11 @@ fn trust_records_are_private_locked_and_never_move_backward() {
     std::fs::create_dir(&open_dir).unwrap();
     std::fs::set_permissions(&open_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(matches!(
-        TrustStore::new(&open_dir),
+        envs_store::TrustStore::new(&open_dir),
         Err(StoreError::TrustRecord(_))
     ));
     let fresh_dir = w.temp.path("made");
-    TrustStore::new(&fresh_dir).unwrap();
+    envs_store::TrustStore::new(&fresh_dir).unwrap();
     let bits = std::fs::metadata(&fresh_dir).unwrap().permissions().mode();
     assert_eq!(bits & 0o777, 0o700);
 }
