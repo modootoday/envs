@@ -1,12 +1,15 @@
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
+use crate::keychain::Keychain;
 use crate::secret::TerminalPrompt;
 use crate::state::StateDir;
 use crate::{identity, import};
 
 const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
 Usage: envs [--version | --help]\n       envs identity new [--plain | --force-plain] <path>\n       \
+envs identity keychain add [--force-plain] <identity file>\n       \
+envs identity keychain remove <fingerprint>\n       \
 envs import v4 <catalog.db> --identity <file> --to <new catalog>\n       \
 envs import v4 <catalog.db> --dry-run\n\n\
 The 1.0 rewrite is in progress; more commands arrive in later releases.\n";
@@ -30,6 +33,8 @@ pub struct Env {
     pub terminal: Option<TerminalPrompt>,
     /// The user's local state directory, which holds trust records.
     pub state_dir: StateDir,
+    /// The OS keychain; `None` in a build without the os-keychain feature.
+    pub keychain: Option<Box<dyn Keychain>>,
 }
 
 pub fn run(
@@ -45,7 +50,7 @@ pub fn run(
     match first.as_str() {
         "--version" | "-V" => write_ok(out, &format!("envs {}\n", envs_core::VERSION)),
         "--help" | "-h" => write_ok(out, HELP),
-        "identity" => identity::run(args, env.terminal, input, out, err),
+        "identity" => identity::run(args, env, input, out, err),
         "import" => import::run(args, env, input, out, err),
         other => {
             let _ = writeln!(

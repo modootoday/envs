@@ -20,7 +20,8 @@ use crate::state::StateDir;
 pub const USAGE: &str = "Usage: envs import v4 <catalog.db> --identity <file> --to <new catalog> \
 [--force-plain] [--set <alias>=<set name>]...\n       envs import v4 <catalog.db> --dry-run \
 [--identity <file>] [--set <alias>=<set name>]...\n\n\
-The identity file becomes the owner of the new catalog. Unlock the version 4 catalog with \
+The identity file becomes the owner of the new catalog; --identity keychain:<fingerprint> takes \
+the identity from the OS keychain instead (envs identity keychain add). Unlock the version 4 catalog with \
 ENVS_KEK in the environment, or type its recovery code when asked. Secrets are read without \
 echo from the terminal, or one per line from piped input: the identity passphrase, then the \
 recovery code, then the answer to the confirmation.\n";
@@ -244,12 +245,12 @@ fn unlock_secret(
 /// The owner of the new catalog: the identity file, or for a dry run without one a throwaway.
 fn owner(
     parsed: &Args,
-    terminal: Option<TerminalPrompt>,
+    env: &Env,
     input: &mut impl BufRead,
     err: &mut impl Write,
 ) -> Result<IdentityKey, ExitCode> {
-    if let Some(path) = &parsed.identity {
-        return crate::identity::unlock(path, parsed.force_plain, terminal, input, err);
+    if let Some(source) = &parsed.identity {
+        return crate::identity::unlock(source, parsed.force_plain, env, input, err);
     }
     Identity::generate().map(IdentityKey::new).map_err(|e| {
         let _ = writeln!(err, "envs: {e}");
@@ -329,7 +330,7 @@ pub fn run(
         Ok(state) => state,
         Err(code) => return code,
     };
-    let owner = match owner(&parsed, env.terminal, input, err) {
+    let owner = match owner(&parsed, env, input, err) {
         Ok(owner) => owner,
         Err(code) => return code,
     };

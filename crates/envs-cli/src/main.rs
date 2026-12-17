@@ -4,6 +4,7 @@ use std::process::ExitCode;
 mod args;
 mod identity;
 mod import;
+mod keychain;
 mod secret;
 mod state;
 
@@ -17,6 +18,7 @@ fn main() -> ExitCode {
         },
         terminal: stdin_terminal.then_some(secret::terminal_prompt as secret::TerminalPrompt),
         state_dir: state::state_dir(|name| std::env::var_os(name)),
+        keychain: keychain::os_keychain(),
     };
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
