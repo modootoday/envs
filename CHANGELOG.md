@@ -73,7 +73,8 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 - `envs identity new [--plain | --force-plain] <path>` creates an identity file.
   `envs import v4 <catalog.db> --identity <file> --to <new catalog>` now writes: the identity
   file becomes the owner, the trust record goes to the local state directory (`ENVS_STATE_DIR`,
-  which must be absolute, or the platform default), and the fresh recovery codes are printed once on standard output.
+  which must be absolute, or the platform default), and the fresh recovery codes are printed
+  once on standard output.
 - Passphrases and recovery codes are read without echo from the terminal through `rpassword`
   7.5.5 (the CLI's only new dependency, with `rtoolbox`), or one per line from piped standard
   input; never from the arguments.

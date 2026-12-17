@@ -366,4 +366,18 @@ mod disk {
         let mine = std::fs::metadata(&probe).unwrap().uid();
         assert_eq!(effective_uid().unwrap(), mine);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_probe_directory_is_named_and_fails_closed() {
+        use crate::identity_file::disk::{FileError, effective_uid_in};
+        let t = Temp::new("probe");
+        let missing = t.0.join("missing");
+        let err = effective_uid_in(&missing).unwrap_err();
+        assert!(matches!(&err, FileError::UidProbe(dir) if *dir == missing));
+        assert!(err.to_string().contains("set TMPDIR"));
+        std::fs::create_dir_all(&t.0).unwrap();
+        effective_uid_in(&t.0).unwrap();
+        assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 0);
+    }
 }

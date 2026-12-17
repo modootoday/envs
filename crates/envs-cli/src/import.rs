@@ -287,8 +287,13 @@ fn target<'a>(
     state: Option<&Path>,
     err: &mut impl Write,
 ) -> Result<Target<'a>, ExitCode> {
-    let (Some(to), Some(state)) = (&parsed.to, state) else {
+    let Some(to) = &parsed.to else {
         return Ok(Target::DryRun);
+    };
+    // A write must never quietly become a dry run.
+    let Some(state) = state else {
+        let _ = writeln!(err, "envs: no local state directory for the trust record");
+        return Err(ExitCode::FAILURE);
     };
     match TrustStore::new(&state.join("trust")) {
         Ok(trust) => Ok(Target::Write {

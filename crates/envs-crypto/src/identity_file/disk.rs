@@ -19,6 +19,8 @@ pub enum FileError {
     NotPrivate(&'static str),
     /// Writers never replace a file.
     Exists,
+    /// The owner check could not learn the user: no probe file could be made in this directory.
+    UidProbe(std::path::PathBuf),
 }
 
 impl fmt::Display for FileError {
@@ -28,6 +30,13 @@ impl fmt::Display for FileError {
             Self::Crypto(e) => write!(f, "identity file: {e}"),
             Self::NotPrivate(why) => write!(f, "a plain identity file is refused here: {why}"),
             Self::Exists => f.write_str("the identity file path already exists"),
+            Self::UidProbe(dir) => write!(
+                f,
+                "a plain identity file is refused: no probe file could be made in the temporary \
+                 directory \"{}\" to learn the current user; set TMPDIR to a writable local \
+                 directory, or use a sealed identity file",
+                dir.to_string_lossy().escape_debug()
+            ),
         }
     }
 }
@@ -67,20 +76,25 @@ pub(super) fn owner_problem(euid: u32, file_uid: u32, dir_uid: u32) -> Option<&'
 /// The effective user id, as the owner of a new file; std has no call for it without unsafe.
 #[cfg(unix)]
 pub(super) fn effective_uid() -> Result<u32, FileError> {
+    effective_uid_in(&std::env::temp_dir())
+}
+
+#[cfg(unix)]
+pub(super) fn effective_uid_in(dir: &Path) -> Result<u32, FileError> {
     use std::os::unix::fs::MetadataExt;
-    let unknown = FileError::NotPrivate("the current user could not be determined");
+    let unknown = || FileError::UidProbe(dir.to_path_buf());
     let Ok(tag) = crate::random::bytes::<16>() else {
-        return Err(unknown);
+        return Err(unknown());
     };
-    let path = std::env::temp_dir().join(format!("envs-uid-probe-{}", crate::hex::lower(&tag)));
+    let path = dir.join(format!("envs-uid-probe-{}", crate::hex::lower(&tag)));
     let Ok(probe) = private_options(OpenOptions::new().write(true).create_new(true)).open(&path)
     else {
-        return Err(unknown);
+        return Err(unknown());
     };
     let uid = probe.metadata().map(|meta| meta.uid());
     drop(probe);
     let _ = fs::remove_file(&path);
-    uid.map_err(|_| unknown)
+    uid.map_err(|_| unknown())
 }
 
 #[cfg(unix)]

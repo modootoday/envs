@@ -140,6 +140,16 @@ just created, and a reader creates a probe file with a random name and mode 0600
 temporary directory, reads its owner and removes it. Behaviour without Unix permission bits is
 described below and is unchanged by this rule.
 
+The probe's owner comes from the temporary directory's filesystem. A mount that maps user ids
+(NFS with root squashing, vfat or ntfs mounted with a fixed owner, sshfs with an id map) can
+report another id. That usually only refuses more; the one case that accepts more is a
+privileged user whose temporary directory sits on a root-squashed mount, so the temporary
+directory SHOULD be a local filesystem. A reader that cannot create the probe refuses the plain
+file and names the directory. A process killed between creating and removing the probe leaves
+an empty file named `envs-uid-probe-*` in the temporary directory; it holds nothing and may be
+removed at any time. The reference implementation does not sweep such files, because removing
+names it did not create in a shared directory is itself a risk.
+
 Systems without Unix permission bits express access with ACLs. The reference implementation
 does not read them yet and relies on the user's profile directory, as it does for trust
 records; an implementation SHOULD apply an equivalent ACL check where it can.
