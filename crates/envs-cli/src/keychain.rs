@@ -139,7 +139,13 @@ fn fingerprint_arg<'a>(text: &'a str, err: &mut impl Write) -> Result<&'a str, E
 
 /// Opens `keychain:<fingerprint>` with the reader checks of section 8.3.
 pub fn load(fingerprint: &str, env: &Env, err: &mut impl Write) -> Result<IdentityKey, ExitCode> {
-    let fingerprint = fingerprint_arg(fingerprint, err)?;
+    let fingerprint = fingerprint_arg(fingerprint, err).inspect_err(|_| {
+        let _ = writeln!(
+            err,
+            "envs: an identity file whose name starts with {PREFIX} is named with a directory \
+             part, for example ./{PREFIX}..."
+        );
+    })?;
     let keychain = store(env, err)?;
     let name = account(fingerprint);
     let bytes = match keychain.get(&name) {
@@ -205,13 +211,19 @@ fn add(
         Ok(keychain) => keychain,
         Err(code) => return code,
     };
-    let owner = match crate::identity::unlock_file(&path, force_plain, env.terminal, input, err) {
-        Ok(owner) => owner,
-        Err(code) => return code,
-    };
+    let (owner, protection) =
+        match crate::identity::unlock_file(&path, force_plain, env.terminal, input, err) {
+            Ok(opened) => opened,
+            Err(code) => return code,
+        };
     let fingerprint = owner.identity().fingerprint();
     let name = account(&fingerprint);
     let bytes = encode_plain(owner.identity());
+    // Writing over an existing macOS item keeps that item's access list, which someone else
+    // may have set; a fresh item gets the default one.
+    if let Err(e) = keychain.delete(&name) {
+        return report(err, &e);
+    }
     if let Err(e) = keychain.set(&name, &bytes) {
         return report(err, &e);
     }
@@ -226,6 +238,13 @@ fn add(
             return ExitCode::FAILURE;
         }
         Err(e) => return report(err, &e),
+    }
+    if protection == Protection::Passphrase {
+        let _ = writeln!(
+            err,
+            "envs: note: the keychain copy opens without the passphrase, for any process the \
+             OS keychain lets read it"
+        );
     }
     if writeln!(
         out,

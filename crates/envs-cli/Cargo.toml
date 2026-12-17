@@ -15,15 +15,20 @@ path = "src/main.rs"
 [features]
 default = ["os-keychain"]
 # The OS keychain store for identities (docs/format/identity-v1.md section 8).
-os-keychain = ["dep:keyring"]
+os-keychain = ["dep:keyring", "dep:keyring-core", "dep:security-framework"]
 
 [dependencies]
 envs-core = { path = "../envs-core" }
 envs-crypto = { path = "../envs-crypto" }
 envs-store = { path = "../envs-store" }
 keyring = { version = "=4.2.0", default-features = false, features = ["v1"], optional = true }
+keyring-core = { version = "=1.1.0", optional = true }
 rpassword = "=7.5.5"
 zeroize = "=1.9.2"
+
+# Only to read the OSStatus of a macOS keychain error; the store already depends on it.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "=3.7.0", optional = true }
 
 [dev-dependencies]
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "limits"] }

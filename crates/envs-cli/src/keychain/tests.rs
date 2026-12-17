@@ -16,16 +16,22 @@ struct Shared {
     entries: HashMap<String, Vec<u8>>,
     unavailable: bool,
     mangle_writes: bool,
+    refuse_delete: bool,
     calls: usize,
+    log: Vec<&'static str>,
 }
 
 #[derive(Debug, Default, Clone)]
 struct Memory(Rc<RefCell<Shared>>);
 
 impl Memory {
-    fn gate(&self) -> Result<(), KeychainError> {
+    fn gate(&self, op: &'static str) -> Result<(), KeychainError> {
         let mut shared = self.0.borrow_mut();
         shared.calls += 1;
+        shared.log.push(op);
+        if op == "delete" && shared.refuse_delete {
+            return Err(KeychainError::Failed("delete refused (test)".to_owned()));
+        }
         if shared.unavailable {
             return Err(KeychainError::Unavailable(
                 "no D-Bus session bus (test)".to_owned(),
@@ -37,11 +43,11 @@ impl Memory {
 
 impl Keychain for Memory {
     fn check(&self) -> Result<(), KeychainError> {
-        self.gate()
+        self.gate("check")
     }
 
     fn get(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeychainError> {
-        self.gate()?;
+        self.gate("get")?;
         Ok(self
             .0
             .borrow()
@@ -52,7 +58,7 @@ impl Keychain for Memory {
     }
 
     fn set(&self, account: &str, secret: &[u8]) -> Result<(), KeychainError> {
-        self.gate()?;
+        self.gate("set")?;
         let mut shared = self.0.borrow_mut();
         let mut stored = secret.to_vec();
         if shared.mangle_writes {
@@ -63,7 +69,7 @@ impl Keychain for Memory {
     }
 
     fn delete(&self, account: &str) -> Result<bool, KeychainError> {
-        self.gate()?;
+        self.gate("delete")?;
         Ok(self.0.borrow_mut().entries.remove(account).is_some())
     }
 }
@@ -286,4 +292,78 @@ fn keychain_arguments_are_checked() {
         assert_eq!(code, ExitCode::from(2), "{bad:?}");
         assert!(err.contains("Usage: envs identity keychain"), "{bad:?}");
     }
+}
+
+#[test]
+fn add_deletes_an_existing_entry_before_it_writes() {
+    let temp = Temp::new("replace");
+    let (identity, path) = plain_file(&temp);
+    let name = account(&identity.fingerprint());
+    let memory = Memory::default();
+    memory
+        .0
+        .borrow_mut()
+        .entries
+        .insert(name.clone(), b"FAKE-PLANTED".to_vec());
+    let env = env_with(&memory);
+    let add = ["identity", "keychain", "add", "--force-plain", &path];
+    let (code, _, _) = call(&add, &env, "");
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(memory.0.borrow().log, ["check", "delete", "set", "get"]);
+    let stored = memory.0.borrow().entries.get(&name).cloned();
+    assert_eq!(stored.as_deref(), Some(encode_plain(&identity).as_slice()));
+
+    memory.0.borrow_mut().refuse_delete = true;
+    memory.0.borrow_mut().log.clear();
+    let (code, out, err) = call(&add, &env, "");
+    assert_eq!(code, ExitCode::FAILURE);
+    assert_eq!(out, "");
+    assert!(err.contains("delete refused (test)"), "{err}");
+    assert_eq!(memory.0.borrow().log, ["check", "delete"]);
+}
+
+#[test]
+fn adding_from_a_sealed_file_says_the_copy_needs_no_passphrase() {
+    let temp = Temp::new("sealed");
+    let identity = Identity::generate().unwrap();
+    let passphrase = "a passphrase for the keychain test";
+    let path = temp.0.join("id");
+    let sealed = envs_crypto::identity_file::encode_sealed(&identity, passphrase).unwrap();
+    save(&path, &sealed, false).unwrap();
+    let memory = Memory::default();
+    let path = path.to_string_lossy().into_owned();
+    let (code, _, err) = call(
+        &["identity", "keychain", "add", &path],
+        &env_with(&memory),
+        &format!("{passphrase}\n"),
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(err.contains("opens without the passphrase"));
+    assert!(!err.contains(passphrase));
+
+    let temp = Temp::new("plain-note");
+    let (_, plain) = plain_file(&temp);
+    let add = ["identity", "keychain", "add", "--force-plain", &plain];
+    let (_, _, err) = call(&add, &env_with(&Memory::default()), "");
+    assert!(!err.contains("opens without the passphrase"));
+}
+
+#[test]
+fn force_plain_with_a_keychain_entry_is_refused() {
+    let memory = Memory::default();
+    let env = env_with(&memory);
+    let source = format!("keychain:{}", "a".repeat(52));
+    let mut err = Vec::new();
+    let got = crate::identity::unlock(&source, true, &env, &mut "".as_bytes(), &mut err);
+    assert_eq!(got.unwrap_err(), ExitCode::from(2));
+    let err = String::from_utf8(err).unwrap();
+    assert!(err.contains("--force-plain applies to identity files"));
+    assert_eq!(memory.0.borrow().calls, 0);
+}
+
+#[test]
+fn a_bad_keychain_name_hints_at_a_file_path() {
+    let (got, err) = unlock("keychain:x", &env_with(&Memory::default()));
+    assert_eq!(got.unwrap_err(), ExitCode::from(2));
+    assert!(err.contains("./keychain:"), "{err}");
 }

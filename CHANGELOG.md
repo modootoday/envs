@@ -81,13 +81,17 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 - OS keychain copy of an identity (identity file format, section 8): service `envs`, account
   `identity-v1:<fingerprint>`, secret the 136-byte plain identity file encoding. A convenience
   copy, never the only one. `envs identity keychain add [--force-plain] <identity file>` stores
-  it after opening the file (and reads it back), `envs identity keychain remove <fingerprint>`
+  it after opening the file (deleting any old entry first, so a planted macOS item's access
+  list is not kept; `Local` persistence on Windows, so it does not roam; reading it back), and
+  notes when a sealed file's copy now opens without the passphrase.
+  `envs identity keychain remove <fingerprint>`
   deletes it, and `--identity keychain:<fingerprint>` uses it where an identity file is taken;
   the reader decodes and checks the keys and refuses an entry whose fingerprint differs.
   Without a usable keychain (a headless machine or CI without a Secret Service session, a
   locked store, or a build without it) these commands fail and name the identity file,
-  `ENVS_KEK` and recovery codes instead; nothing falls back silently.
-- The keychain uses `keyring` 4.2.0 (`v1`: Keychain Services, the Windows Credential Manager,
+  `ENVS_KEK` and recovery codes instead; nothing falls back silently. A store that does not
+  answer within 20 seconds, and a locked or cancelled macOS keychain, count as unavailable.
+- The keychain uses `keyring` 4.2.0 and `keyring-core` 1.1.0 (`v1`: Keychain Services, the Windows Credential Manager,
   and the pure-Rust zbus Secret Service client on Linux; no tokio, no libdbus) behind the
   `envs-cli` feature `os-keychain`, on by default for the binary only; `envs-core`,
   `envs-crypto`, `envs-store` and `envs-wasm` do not depend on it.

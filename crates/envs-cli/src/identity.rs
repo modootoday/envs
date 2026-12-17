@@ -165,19 +165,28 @@ pub fn unlock(
     err: &mut impl Write,
 ) -> Result<IdentityKey, ExitCode> {
     match source.strip_prefix(keychain::PREFIX) {
+        Some(_) if force_plain => {
+            let _ = writeln!(
+                err,
+                "envs: --force-plain applies to identity files, not to a {}<fingerprint> entry",
+                keychain::PREFIX
+            );
+            Err(ExitCode::from(2))
+        }
         Some(fingerprint) => keychain::load(fingerprint, env, err),
-        None => unlock_file(source, force_plain, env.terminal, input, err),
+        None => unlock_file(source, force_plain, env.terminal, input, err).map(|(key, _)| key),
     }
 }
 
-/// Opens the identity file at `path`, asking for its passphrase when it is sealed.
+/// Opens the identity file at `path`, asking for its passphrase when it is sealed. Also says
+/// how the file kept the keys.
 pub fn unlock_file(
     path: &str,
     force_plain: bool,
     terminal: Option<TerminalPrompt>,
     input: &mut impl BufRead,
     err: &mut impl Write,
-) -> Result<IdentityKey, ExitCode> {
+) -> Result<(IdentityKey, Protection), ExitCode> {
     let file: IdentityFile = load(Path::new(path), force_plain).map_err(|e| report(err, &e))?;
     if force_plain && file.protection() == Protection::Plain {
         let _ = writeln!(
@@ -198,7 +207,7 @@ pub fn unlock_file(
         }
     };
     match file.open(passphrase.as_deref().map(String::as_str)) {
-        Ok(identity) => Ok(IdentityKey::new(identity)),
+        Ok(identity) => Ok((IdentityKey::new(identity), file.protection())),
         Err(CryptoError::Auth) => {
             let _ = writeln!(
                 err,

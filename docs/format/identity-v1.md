@@ -223,8 +223,14 @@ would tie the entry to one file's salt and costs. The plain encoding of an ident
 
 - A writer stores an entry only from an identity file it has opened and whose keys passed
   section 4, with the plain encoding of those keys.
-- It replaces an entry under the same account, which holds the same identity or a damaged
-  copy of it. It never stores an entry under another identity's account.
+- It deletes any entry under the same account, then writes a new one; a missing entry is not
+  an error, and a failed delete stops the writer before it writes. It never stores an entry
+  under another identity's account. Writing over an existing entry is avoided because some
+  stores keep the old entry's access list (section 8.5).
+- On Windows it creates the entry with `Local` persistence, so it stays on this computer; the
+  Credential Manager's default for new entries, `Enterprise`, roams with a domain profile.
+- When the file was sealed, it tells the user that the keychain copy opens without the
+  passphrase.
 - It reads the entry back and reports success only when the bytes it reads equal the bytes it
   wrote.
 
@@ -248,11 +254,24 @@ and the user is told to remove the entry and add it again from the identity file
 
 A keychain may be missing: a build without it, a headless machine or CI runner without a D-Bus
 session or Secret Service provider, a locked store whose unlock prompt was dismissed, or a
-platform the implementation does not support. Then a command given `keychain:<fingerprint>`, or
+platform the implementation does not support. A store that does not answer counts as
+missing: the reference implementation waits 20 seconds for each call (long enough for a prompt
+the user answers promptly) and then reports that the keychain did not answer; the abandoned
+call may finish in the background, and its result is dropped. Then a command given `keychain:<fingerprint>`, or
 asked to add or remove an entry, MUST fail with an error that says the keychain is not
 available and names the other ways to unlock: the identity file itself (with its passphrase
 when sealed), and for a version 4 catalog `ENVS_KEK` or a recovery code. It MUST NOT fall back
-silently to another provider, to a file, or to an empty identity.
+silently to another provider, to a file, or to an empty identity. The reference
+implementation also reports a macOS keychain that is locked without a way to ask, or whose
+prompt the user cancelled or failed (`errSecInteractionNotAllowed`, `userCanceledErr`,
+`errSecAuthFailed`), as not available.
+
+More than one entry under the account is refused; the error names the account and tells the
+user to remove the duplicates with the store's own tool, for example
+`secret-tool clear service envs username identity-v1:<fingerprint>` on Linux.
+
+`--force-plain`, which concerns identity files only, is refused together with a `keychain:`
+name rather than ignored.
 
 Errors from the store that carry the stored bytes, such as a malformed value, are wiped and
 reported without those bytes.
@@ -264,3 +283,9 @@ location. Every store here lets processes of the same user read an unlocked entr
 also ask the user before an application other than the one that wrote the entry reads it, and
 a Secret Service collection unlocked at login is readable by every process of that user over
 D-Bus. A user who needs a passphrase at each use keeps only the sealed file.
+
+On macOS, writing a new secret into an existing item keeps that item's access list. Someone who
+can act as the user could plant an item under the account whose list lets another application
+read it without a prompt; deleting before writing gives the new entry the default list, which
+names only the writing application. On Windows, `Local` persistence keeps the entry out of a
+roaming profile, so it is not copied to other computers of a domain.
