@@ -20,3 +20,7 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   HMAC, Argon2id with bounded costs, HPKE recipient wraps, Ed25519 identities verified strictly
   with canonical prime-order keys, recovery codes and passphrases, and a version 4 reader that
   opens every 0.6.0 vector.
+- `envs-core`: deterministic CBOR (RFC 8949 section 4.2.1) for the shapes the catalog uses, the
+  version 5 entry and its operations, and the text and id rules of the format's section 2.
+  `envs-crypto`: the version 5 key schedule (`use_key`, `dek_commit`, `name_mac`), every
+  sealing context, the entry signing input and hash, and payload padding.

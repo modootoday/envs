@@ -12,6 +12,7 @@ pub mod key;
 pub mod random;
 pub mod recovery;
 pub mod v4;
+pub mod v5;
 
 pub use error::CryptoError;
 pub use key::Key32;

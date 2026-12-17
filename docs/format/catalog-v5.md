@@ -90,8 +90,8 @@ Hidden without a key: secret names, values, version labels, origins and alias na
   every positive case and refuse every negative one.
 - Ids are UUIDv7, 16 bytes, with the version and variant bits of RFC 9562.
 - Times are text matching `YYYY-MM-DDTHH:MM:SS.sssZ` exactly (RFC 3339, UTC, milliseconds),
-  for example `2026-12-16T21:00:00.000Z`. The date MUST exist in the Gregorian calendar, and
-  the seconds are `00` to `59`.
+  for example `2026-12-16T21:00:00.000Z`. The year is `0001` or later, the date MUST exist in the
+  Gregorian calendar, and the seconds are `00` to `59`.
 - Base32 is RFC 4648 lowercase without padding.
 - Fingerprints are compared byte for byte in that form.
 - Structures are deterministic CBOR (RFC 8949 section 4.2.1), with the shapes in Appendix A.
