@@ -311,9 +311,12 @@ dependencies = [
 name = "envs-store"
 version = "1.0.0-alpha.0"
 dependencies = [
+ "curve25519-dalek",
  "envs-core",
  "envs-crypto",
+ "hpke",
  "rusqlite",
+ "sha2",
  "zeroize",
 ]
 

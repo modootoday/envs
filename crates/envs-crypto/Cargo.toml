@@ -25,5 +25,9 @@ unicode-general-category = "=1.1.0"
 unicode-normalization = "=0.1.26"
 zeroize = "=1.9.2"
 
+[features]
+# Deterministic nonces and HPKE ephemeral keys for the vectors/v5 known-answer tests only.
+test-vectors = []
+
 [lints]
 workspace = true

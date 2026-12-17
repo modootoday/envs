@@ -29,3 +29,14 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   path, a writer for every operation (a rotation refuses over unreadable live secrets unless the
   caller allows destroying them), and
   locked, durable trust records with the section 9.2 open order.
+- Version 5 known-answer vectors (`vectors/v5/v5-vectors.json`) for every `ctx` construction,
+  fingerprints, `use_key`, `dek_commit`, `name_mac`, padding, `normalise`, times, deterministic
+  CBOR, envelopes, HPKE wraps with a fixed ephemeral key, password wraps, strict Ed25519, entry
+  signatures and hashes, and a replayed two-entry catalog. Padding, `normalise`, times, CBOR,
+  envelopes, both wraps, signatures and the catalog also carry refused cases, built where possible
+  so that only the rule they name refuses them. The `envs-store` test `vectors_v5` checks them
+  and, with `ENVS_WRITE_VECTORS=1`, rewrites them.
+- Format version 5, section 2: strict Ed25519 verification now also names an `A` outside the
+  prime-order subgroup as refused. Section 4 already required it of every key in the log, so no
+  valid catalog changes; a verifier built from section 2 alone no longer accepts a mixed-order
+  key whose signature passes the cofactorless equation.

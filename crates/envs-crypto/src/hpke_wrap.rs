@@ -16,10 +16,7 @@ const WRAPPED_LEN: usize = ENC_LEN + 32 + 16;
 /// # Errors
 /// `Format` when the public key fails the section 4 checks or the KEM refuses it.
 pub fn seal(recipient_x25519: &[u8; 32], info: &[u8], key: &Key32) -> Result<Vec<u8>, CryptoError> {
-    crate::identity::check_x25519_public(recipient_x25519)
-        .map_err(|_| CryptoError::Format("recipient public key"))?;
-    let pk = <KemX as Kem>::PublicKey::from_bytes(recipient_x25519)
-        .map_err(|_| CryptoError::Format("recipient public key"))?;
+    let pk = recipient_key(recipient_x25519)?;
     let (enc, ct) = hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, KemX>(
         &OpModeS::Base,
         &pk,
@@ -28,11 +25,72 @@ pub fn seal(recipient_x25519: &[u8; 32], info: &[u8], key: &Key32) -> Result<Vec
         b"",
     )
     .map_err(|_| CryptoError::Format("recipient public key"))?;
+    Ok(joined(&enc, &ct))
+}
+
+fn recipient_key(recipient_x25519: &[u8; 32]) -> Result<<KemX as Kem>::PublicKey, CryptoError> {
+    crate::identity::check_x25519_public(recipient_x25519)
+        .map_err(|_| CryptoError::Format("recipient public key"))?;
+    <KemX as Kem>::PublicKey::from_bytes(recipient_x25519)
+        .map_err(|_| CryptoError::Format("recipient public key"))
+}
+
+fn joined(enc: &<KemX as Kem>::EncappedKey, ct: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(WRAPPED_LEN);
     out.extend_from_slice(&enc.to_bytes());
-    out.extend_from_slice(&ct);
-    Ok(out)
+    out.extend_from_slice(ct);
+    out
 }
+
+/// Like [`seal`], with the ephemeral key pair taken from `DeriveKeyPair(ikm_e)` (RFC 9180
+/// section 7.1.3) instead of fresh randomness. Only the known-answer vectors call it.
+#[cfg(feature = "test-vectors")]
+pub(crate) fn seal_with_ikm_e(
+    recipient_x25519: &[u8; 32],
+    info: &[u8],
+    key: &Key32,
+    ikm_e: &[u8; 32],
+) -> Result<Vec<u8>, CryptoError> {
+    let pk = recipient_key(recipient_x25519)?;
+    let mut rng = OneShot(Some(*ikm_e));
+    let (enc, ct) = hpke::single_shot_seal_with_rng::<ChaCha20Poly1305, HkdfSha256, KemX>(
+        &OpModeS::Base,
+        &pk,
+        info,
+        key.expose(),
+        b"",
+        &mut rng,
+    )
+    .map_err(|_| CryptoError::Format("recipient public key"))?;
+    Ok(joined(&enc, &ct))
+}
+
+/// Yields its 32 bytes once, as the one ephemeral IKM an X25519 encapsulation draws, and
+/// panics on any other request, so a vector can never silently mix in other bytes.
+#[cfg(feature = "test-vectors")]
+struct OneShot(Option<[u8; 32]>);
+
+#[cfg(feature = "test-vectors")]
+impl hpke::rand_core::TryRng for OneShot {
+    type Error = std::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        unreachable!("an X25519 encapsulation draws only its 32-byte IKM")
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        unreachable!("an X25519 encapsulation draws only its 32-byte IKM")
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        let ikm = self.0.take().expect("the ephemeral IKM is drawn once");
+        dst.copy_from_slice(&ikm);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "test-vectors")]
+impl hpke::rand_core::TryCryptoRng for OneShot {}
 
 /// Opens a recipient wrap with the holder's X25519 secret key. The plaintext MUST be 32 bytes.
 ///

@@ -154,7 +154,7 @@ pub fn check_x25519_public(x25519_public: &[u8; 32]) -> Result<(), CryptoError> 
 }
 
 /// Strict Ed25519 verification: rejects non-canonical `S`, non-canonical or small-order `R`
-/// and `A`.
+/// and `A`, and an `A` outside the prime-order subgroup (section 2, SIG).
 ///
 /// # Errors
 /// `Auth` for every failure, including a weak or malformed public key.
