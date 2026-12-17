@@ -266,8 +266,7 @@ Then a command given `keychain:<fingerprint>`, or asked to add or remove an entr
 with an error that says the keychain is not available and names the other ways to unlock: the
 identity file itself (with its passphrase when sealed), and for a version 4 catalog `ENVS_KEK`
 or a recovery code. It MUST NOT fall back silently to another provider, to a file, or to an
-empty identity. The reference
-implementation also reports a macOS keychain that is locked without a way to ask, or whose
+empty identity. The reference implementation also reports a macOS keychain that is locked without a way to ask, or whose
 prompt the user cancelled or failed (`errSecInteractionNotAllowed`, `userCanceledErr`,
 `errSecAuthFailed`), as not available.
 
