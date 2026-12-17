@@ -1,10 +1,14 @@
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
-use crate::import;
+use crate::secret::TerminalPrompt;
+use crate::state::StateDir;
+use crate::{identity, import};
 
 const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
-Usage: envs [--version | --help]\n       envs import v4 <catalog.db> --dry-run\n\n\
+Usage: envs [--version | --help]\n       envs identity new [--plain | --force-plain] <path>\n       \
+envs import v4 <catalog.db> --identity <file> --to <new catalog>\n       \
+envs import v4 <catalog.db> --dry-run\n\n\
 The 1.0 rewrite is in progress; more commands arrive in later releases.\n";
 
 /// `ENVS_KEK` as found in the environment.
@@ -22,8 +26,10 @@ pub enum Kek {
 pub struct Env {
     /// `ENVS_KEK`, which opens a version 4 catalog only.
     pub kek: Kek,
-    /// Whether standard input is a terminal, where a typed code is visible.
-    pub stdin_terminal: bool,
+    /// Reads secrets without echo; set only when standard input is a terminal.
+    pub terminal: Option<TerminalPrompt>,
+    /// The user's local state directory, which holds trust records.
+    pub state_dir: StateDir,
 }
 
 pub fn run(
@@ -39,7 +45,8 @@ pub fn run(
     match first.as_str() {
         "--version" | "-V" => write_ok(out, &format!("envs {}\n", envs_core::VERSION)),
         "--help" | "-h" => write_ok(out, HELP),
-        "import" => import::run(args, &env.kek, env.stdin_terminal, input, out, err),
+        "identity" => identity::run(args, env.terminal, input, out, err),
+        "import" => import::run(args, env, input, out, err),
         other => {
             let _ = writeln!(
                 err,
@@ -108,18 +115,29 @@ mod tests {
     }
 
     #[test]
-    fn import_without_dry_run_is_refused_until_identity_files_exist() {
+    fn import_without_dry_run_needs_an_identity_and_a_target() {
         let (code, out, err) = call(&["import", "v4", "c.db"]);
         assert_eq!(code, ExitCode::from(2));
         assert_eq!(out, "");
-        assert!(err.contains("--dry-run only"));
+        assert!(err.contains("writing needs --identity <file> and --to <new catalog>"));
+        let (code, _, err) = call(&["import", "v4", "c.db", "--identity", "i", "--to", "n"]);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(err.contains("set ENVS_STATE_DIR"));
+        let relative = Env {
+            state_dir: crate::state::StateDir::Relative,
+            ..Env::default()
+        };
+        let write = ["import", "v4", "c.db", "--identity", "i", "--to", "n"];
+        let (code, _, err) = call_with(&write, &relative, "");
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("ENVS_STATE_DIR must be an absolute path"));
     }
 
     #[test]
     fn a_malformed_kek_is_refused_without_echoing_it() {
         let env = Env {
             kek: Kek::Text(zeroize::Zeroizing::new("bm90LWEta2V5".to_owned())),
-            stdin_terminal: false,
+            ..Env::default()
         };
         let (code, _, err) = call_with(&["import", "v4", "c.db", "--dry-run"], &env, "");
         assert_eq!(code, ExitCode::from(2));
@@ -131,7 +149,7 @@ mod tests {
     fn a_kek_that_is_not_unicode_is_refused() {
         let env = Env {
             kek: Kek::NotUnicode,
-            stdin_terminal: false,
+            ..Env::default()
         };
         let (code, _, err) = call_with(&["import", "v4", "c.db", "--dry-run"], &env, "CODE\n");
         assert_eq!(code, ExitCode::from(2));
@@ -140,15 +158,52 @@ mod tests {
     }
 
     #[test]
-    fn a_code_typed_at_a_terminal_is_announced_as_visible() {
-        let env = Env {
-            kek: Kek::Unset,
-            stdin_terminal: true,
+    fn a_code_typed_at_a_terminal_goes_through_the_no_echo_reader() {
+        let typed_at_the_terminal: crate::secret::TerminalPrompt = |prompt| {
+            assert!(prompt.contains("Recovery code"));
+            Ok("0123456789ABCDEFGHJKMNPQRS".to_owned())
         };
-        let (code, _, err) = call_with(&["import", "v4", "c.db", "--dry-run"], &env, "");
+        let env = Env {
+            terminal: Some(typed_at_the_terminal),
+            ..Env::default()
+        };
+        let (code, out, err) = call_with(
+            &["import", "v4", "missing-catalog-for-test.db", "--dry-run"],
+            &env,
+            "piped input is not read\n",
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert_eq!(out, "");
+        assert!(!err.contains("0123456789"));
+        assert!(!err.contains("Recovery code"));
+        assert!(!err.contains("visible"));
+    }
+
+    #[test]
+    fn identity_new_refuses_differing_or_missing_passphrases() {
+        let (code, out, err) = call_with(
+            &["identity", "new", "never-written-id"],
+            &Env::default(),
+            "a passphrase of sixteen\nanother passphrase!!\n",
+        );
         assert_eq!(code, ExitCode::from(2));
-        let warned = err.find("is visible").unwrap();
-        assert!(warned < err.find("ENVS_KEK is not set.").unwrap());
+        assert_eq!(out, "");
+        assert!(err.contains("the passphrases differ"));
+        assert!(!err.contains("sixteen") && !err.contains("another"));
+        let (code, _, err) = call(&["identity", "new", "never-written-id"]);
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("no passphrase was given"));
+        let (code, _, err) = call_with(
+            &["identity", "new", "never-written-id"],
+            &Env::default(),
+            "short\nshort\n",
+        );
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("a passphrase needs at least 16 characters"));
+        assert!(!std::path::Path::new("never-written-id").exists());
+        let (code, _, err) = call(&["identity", "rotate"]);
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("unknown identity command"));
     }
 
     #[test]

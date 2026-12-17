@@ -35,7 +35,7 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   its WAL, an allow-listed schema, unlock by `ENVS_KEK` or a 0.x recovery code, bad items
   skipped and reported, releases and pointer confirmed by the user, fresh recovery codes, and
   per-source counts and digests computed on both sides. `envs import v4 <catalog.db> --dry-run`
-  runs it without writing; writing waits for identity files. A write that fails at any step,
+  runs it without writing. A write that fails at any step,
   creation included, removes the catalog it created (never a file someone else put at the
   path) and the trust record changes it made, so a retry at the same path works; if that
   removal fails too, the error names both. Time stays linear in the number of sources, releases and
@@ -61,7 +61,20 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   prime-order subgroup as refused. Section 4 already required it of every key in the log, so no
   valid catalog changes; a verifier built from section 2 alone no longer accepts a mixed-order
   key whose signature passes the cofactorless equation.
-### Known limitations
-
-- `envs import v4` shows a recovery code as it is typed; prompts without echo arrive with key
-  providers. The command warns before reading a code from a terminal.
+- Identity file format, version 1 (`docs/format/identity-v1.md`): an identity's X25519 and
+  Ed25519 private keys in a fixed-width file, sealed under a passphrase (Argon2id with the
+  catalog bounds, context `identity-file`) or plain. The private keys must reproduce the stored
+  public keys; no fingerprint is stored. A plain file is refused in a location group or other
+  can reach, or that another user owns, unless forced. Catalog format section 4 points to it.
+- `envs-crypto` key providers: the `KeyProvider` trait (`unlock` returns the 32-byte key of
+  one wrap, `describe` a non-secret label) with a recovery code, a passphrase, an identity and
+  `ENVS_KEK` (version 4 only) provider, and the identity file encoder, decoder and loader.
+  Debug output of every secret type is redacted. The version 4 import takes a key provider.
+- `envs identity new [--plain | --force-plain] <path>` creates an identity file.
+  `envs import v4 <catalog.db> --identity <file> --to <new catalog>` now writes: the identity
+  file becomes the owner, the trust record goes to the local state directory (`ENVS_STATE_DIR`,
+  which must be absolute, or the platform default), and the fresh recovery codes are printed
+  once on standard output.
+- Passphrases and recovery codes are read without echo from the terminal through `rpassword`
+  7.5.5 (the CLI's only new dependency, with `rtoolbox`), or one per line from piped standard
+  input; never from the arguments.

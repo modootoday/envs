@@ -5,19 +5,17 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
 use envs_core::rules::valid_secret_name;
-use envs_crypto::kdf::V4_SCRYPT;
-use envs_crypto::v4::{self, Unlock, Wrap};
+use envs_crypto::provider::{KeyProvider, UnlockRequest};
+use envs_crypto::v4::{self, Wrap};
 use envs_crypto::{CryptoError, Key32, hex};
 use zeroize::Zeroizing;
 
 use super::source::{ItemRow, ReleaseRow, SourceRow, WrapRow};
 use super::{ImportError, SkipReason, Skipped};
 
-/// The 0.x unlock rule caps how many unretired wraps of one method are tried.
-const MAX_WRAPS_TRIED: usize = 16;
-
-/// The data key, from the first unretired wrap of the matching method that opens.
-pub(crate) fn unlock(rows: &[WrapRow], unlock: &Unlock<'_>) -> Result<Key32, ImportError> {
+/// The data key, from the first unretired wrap of the matching method that opens. The
+/// provider applies the 0.x unlock rules; only a recovery code reports `Params`.
+pub(crate) fn unlock(rows: &[WrapRow], provider: &dyn KeyProvider) -> Result<Key32, ImportError> {
     let wraps: Vec<Wrap<'_>> = rows
         .iter()
         .map(|w| Wrap {
@@ -31,21 +29,12 @@ pub(crate) fn unlock(rows: &[WrapRow], unlock: &Unlock<'_>) -> Result<Key32, Imp
             retired: w.retired,
         })
         .collect();
-    if let Unlock::Recovery(_) = unlock {
-        let mut tried = wraps
-            .iter()
-            .filter(|w| w.method == "recovery" && !w.retired)
-            .take(MAX_WRAPS_TRIED)
-            .peekable();
-        let any = tried.peek().is_some();
-        if any && !tried.any(|w| (w.n, w.r, w.p) == V4_SCRYPT) {
-            return Err(ImportError::ScryptParams);
-        }
+    match provider.unlock(&UnlockRequest::V4 { wraps: &wraps }) {
+        Ok(dek) => Ok(Key32::from_bytes(*dek)),
+        Err(CryptoError::Auth) => Err(ImportError::Unlock),
+        Err(CryptoError::Params(_)) => Err(ImportError::ScryptParams),
+        Err(other) => Err(ImportError::Crypto(other)),
     }
-    v4::unlock_dek(&wraps, unlock).map_err(|e| match e {
-        CryptoError::Auth => ImportError::Unlock,
-        other => ImportError::Crypto(other),
-    })
 }
 
 /// Opened items: `(source index, name)` to `(release index, value)`.

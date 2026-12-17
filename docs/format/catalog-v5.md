@@ -127,7 +127,8 @@ Hidden without a key: secret names, values, version labels, origins and alias na
 
 ## 4. Identities
 
-- An identity is an X25519 key pair and an Ed25519 key pair.
+- An identity is an X25519 key pair and an Ed25519 key pair. Its private keys are kept in an
+  identity file, sealed under a passphrase or plain, as `docs/format/identity-v1.md` defines.
 - `fingerprint = base32(H(ctx("identity", x25519_public, ed25519_public)))`, 52 characters. A
   reader always computes a fingerprint from the keys and never takes one from storage.
 - Roles:

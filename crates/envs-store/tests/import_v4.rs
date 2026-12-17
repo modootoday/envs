@@ -14,7 +14,8 @@ use common::{Temp, ident};
 use envs_core::op::{Role, State, decode_entry};
 use envs_crypto::identity::Identity;
 use envs_crypto::kdf::sha256;
-use envs_crypto::v4::{self, Unlock as V4Unlock};
+use envs_crypto::provider::{EnvsKek, KeyProvider, RecoveryCode};
+use envs_crypto::v4;
 use envs_crypto::{Key32, hex, random};
 use envs_store::import_v4::{
     ImportError, ImportOptions, Plan, Report, SkipReason, Target, default_set_name, import_v4,
@@ -22,6 +23,7 @@ use envs_store::import_v4::{
 use envs_store::{ReadError, Selector, Session, Unlock};
 use json::{Json, parse};
 use rusqlite::{Connection, params};
+use zeroize::Zeroizing;
 
 const VECTORS: &str = include_str!("../../../vectors/v4/v4-vectors.json");
 const NOW: &str = "2026-12-17T00:00:00.000Z";
@@ -62,6 +64,10 @@ fn key_of(v: &Json, field: &str) -> Key32 {
 
 fn kek() -> Key32 {
     key_of(&vectors(), "kek")
+}
+
+fn code_of(text: &str) -> Zeroizing<String> {
+    Zeroizing::new(text.to_owned())
 }
 
 fn code() -> String {
@@ -235,7 +241,7 @@ fn accept(_: &mut Plan) -> bool {
 
 fn dry(
     source: &Path,
-    unlock: V4Unlock<'_>,
+    unlock: &dyn KeyProvider,
     confirm: &mut dyn envs_store::import_v4::Confirm,
 ) -> Result<Report, ImportError> {
     let id = ident();
@@ -273,7 +279,7 @@ fn the_vector_catalog_imports_end_to_end_with_equal_digests() {
     let report = import_v4(
         &src,
         ImportOptions {
-            unlock: V4Unlock::Kek(&kek),
+            unlock: &EnvsKek::new(kek.clone()),
             identity: &id,
             label: "importer",
             recovery_codes: 2,
@@ -394,11 +400,11 @@ fn every_vector_unlock_opens_and_a_dry_run_writes_nothing() {
     for variant in vectors().get("recovery_code_variants").list() {
         unlocks.push(variant.str().to_owned());
     }
-    let by_kek = dry(&src, V4Unlock::Kek(&kek), &mut accept).unwrap();
+    let by_kek = dry(&src, &EnvsKek::new(kek.clone()), &mut accept).unwrap();
     assert!(by_kek.dry_run && by_kek.genesis_hash.is_none());
     assert_eq!(by_kek.recovery_codes.0.len(), 0);
     for c in &unlocks {
-        let report = dry(&src, V4Unlock::Recovery(c), &mut accept).unwrap();
+        let report = dry(&src, &RecoveryCode::new(code_of(c)), &mut accept).unwrap();
         assert_eq!(report.sets, by_kek.sets);
     }
     assert_eq!(file_hash(&src), before);
@@ -433,7 +439,7 @@ fn a_wal_is_read_from_the_copy_and_the_original_pair_is_untouched() {
     let (main_before, wal_before) = (file_hash(&src), file_hash(&wal_of(&src)));
     assert!(wal_before.is_some());
     let kek = kek();
-    let report = dry(&src, V4Unlock::Kek(&kek), &mut accept).unwrap();
+    let report = dry(&src, &EnvsKek::new(kek.clone()), &mut accept).unwrap();
     assert_eq!(report.sets[0].v5.current.count, 1);
     assert_eq!(file_hash(&src), main_before);
     assert_eq!(file_hash(&wal_of(&src)), wal_before);
@@ -447,7 +453,7 @@ fn schemas_outside_1_to_4_and_foreign_schema_rows_are_refused() {
         let src = t.path("catalog.db");
         V4::new(&src, version);
         assert!(matches!(
-            dry(&src, V4Unlock::Kek(&kek), &mut accept),
+            dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
             Err(ImportError::SchemaVersion(v)) if v == version
         ));
     }
@@ -461,7 +467,7 @@ fn schemas_outside_1_to_4_and_foreign_schema_rows_are_refused() {
         let src = t.path("catalog.db");
         V4::new(&src, 4).conn.execute(extra, []).unwrap();
         assert!(matches!(
-            dry(&src, V4Unlock::Kek(&kek), &mut accept),
+            dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
             Err(ImportError::Source(_))
         ));
     }
@@ -472,13 +478,13 @@ fn schemas_outside_1_to_4_and_foreign_schema_rows_are_refused() {
         .execute("ALTER TABLE releases DROP COLUMN created_at", [])
         .unwrap();
     assert!(matches!(
-        dry(&src, V4Unlock::Kek(&kek), &mut accept),
+        dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
         Err(ImportError::Source(_))
     ));
     let t = Temp::new("import-notdb");
     let src = t.path("catalog.db");
     std::fs::write(&src, b"not a database at all, just text").unwrap();
-    assert!(dry(&src, V4Unlock::Kek(&kek), &mut accept).is_err());
+    assert!(dry(&src, &EnvsKek::new(kek.clone()), &mut accept).is_err());
 }
 
 #[test]
@@ -499,7 +505,7 @@ fn virtual_tables_and_hidden_columns_are_refused_under_allowed_names() {
             .unwrap();
         assert!(
             matches!(
-                dry(&src, V4Unlock::Kek(&kek), &mut accept),
+                dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
                 Err(ImportError::Source(_))
             ),
             "{change}"
@@ -519,7 +525,7 @@ fn virtual_tables_and_hidden_columns_are_refused_under_allowed_names() {
         )
         .unwrap();
     assert!(matches!(
-        dry(&src, V4Unlock::Kek(&kek), &mut accept),
+        dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
         Err(ImportError::Source("a table is a virtual table"))
     ));
 }
@@ -533,7 +539,7 @@ fn only_regular_files_up_to_the_size_cap_are_read() {
     let wal = wal_of(&src);
     std::fs::create_dir(&wal).unwrap();
     assert!(matches!(
-        dry(&src, V4Unlock::Kek(&kek), &mut accept),
+        dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
         Err(ImportError::Source(_))
     ));
     std::fs::remove_dir(&wal).unwrap();
@@ -542,7 +548,7 @@ fn only_regular_files_up_to_the_size_cap_are_read() {
     big.set_len(256 * 1024 * 1024 + 1).unwrap();
     drop(big);
     assert!(matches!(
-        dry(&src, V4Unlock::Kek(&kek), &mut accept),
+        dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
         Err(ImportError::Source(_))
     ));
     std::fs::remove_file(&wal).unwrap();
@@ -550,16 +556,16 @@ fn only_regular_files_up_to_the_size_cap_are_read() {
     {
         std::os::unix::fs::symlink("/dev/zero", &wal).unwrap();
         assert!(matches!(
-            dry(&src, V4Unlock::Kek(&kek), &mut accept),
+            dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
             Err(ImportError::Source(_))
         ));
         std::fs::remove_file(&wal).unwrap();
     }
     assert!(matches!(
-        dry(&t.dir, V4Unlock::Kek(&kek), &mut accept),
+        dry(&t.dir, &EnvsKek::new(kek.clone()), &mut accept),
         Err(ImportError::Source(_))
     ));
-    assert!(dry(&src, V4Unlock::Kek(&kek), &mut accept).is_ok());
+    assert!(dry(&src, &EnvsKek::new(kek.clone()), &mut accept).is_ok());
 }
 
 #[test]
@@ -573,7 +579,7 @@ fn a_file_put_at_the_target_during_the_confirmation_survives() {
     let result = import_v4(
         &src,
         ImportOptions {
-            unlock: V4Unlock::Kek(&kek),
+            unlock: &EnvsKek::new(kek.clone()),
             identity: &id,
             label: "importer",
             recovery_codes: 1,
@@ -608,7 +614,7 @@ fn a_write_refused_by_the_trust_store_leaves_nothing_and_a_retry_works() {
         import_v4(
             &src,
             ImportOptions {
-                unlock: V4Unlock::Kek(&kek),
+                unlock: &EnvsKek::new(kek.clone()),
                 identity: &id,
                 label: "importer",
                 recovery_codes: 1,
@@ -651,7 +657,7 @@ fn stale_scratch_directories_are_swept() {
     let src = t.path("catalog.db");
     standard(&src);
     let kek = kek();
-    dry(&src, V4Unlock::Kek(&kek), &mut accept).unwrap();
+    dry(&src, &EnvsKek::new(kek.clone()), &mut accept).unwrap();
     assert!(!stale.exists());
     assert!(fresh.exists());
     std::fs::remove_dir(&fresh).unwrap();
@@ -680,7 +686,7 @@ fn bad_items_are_skipped_and_reported_and_the_import_goes_on() {
     v.item("src-1", "rev-9", "LOST", b"x");
     drop(v);
     let kek = kek();
-    let report = dry(&src, V4Unlock::Kek(&kek), &mut accept).unwrap();
+    let report = dry(&src, &EnvsKek::new(kek.clone()), &mut accept).unwrap();
     let mut reasons: Vec<SkipReason> = report.skipped.iter().map(|s| s.reason).collect();
     reasons.sort_by_key(|r| r.describe());
     let mut want = vec![
@@ -706,19 +712,23 @@ fn unlock_failures_are_refused() {
     standard(&src);
     let wrong = Key32::from_bytes([9; 32]);
     assert!(matches!(
-        dry(&src, V4Unlock::Kek(&wrong), &mut accept),
+        dry(&src, &EnvsKek::new(wrong.clone()), &mut accept),
         Err(ImportError::Unlock)
     ));
     assert!(matches!(
         dry(
             &src,
-            V4Unlock::Recovery("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z"),
+            &RecoveryCode::new(code_of("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-Z")),
             &mut accept
         ),
         Err(ImportError::Unlock)
     ));
     assert!(matches!(
-        dry(&src, V4Unlock::Recovery("not a code!"), &mut accept),
+        dry(
+            &src,
+            &RecoveryCode::new(code_of("not a code!")),
+            &mut accept
+        ),
         Err(ImportError::Crypto(_))
     ));
     Connection::open(&src)
@@ -729,17 +739,17 @@ fn unlock_failures_are_refused() {
         )
         .unwrap();
     assert!(matches!(
-        dry(&src, V4Unlock::Recovery(&code()), &mut accept),
+        dry(&src, &RecoveryCode::new(code_of(&code())), &mut accept),
         Err(ImportError::ScryptParams)
     ));
     let kek = kek();
-    assert!(dry(&src, V4Unlock::Kek(&kek), &mut accept).is_ok());
+    assert!(dry(&src, &EnvsKek::new(kek.clone()), &mut accept).is_ok());
     Connection::open(&src)
         .unwrap()
         .execute("UPDATE dek_wraps SET retired_at = 'x'", [])
         .unwrap();
     assert!(matches!(
-        dry(&src, V4Unlock::Kek(&kek), &mut accept),
+        dry(&src, &EnvsKek::new(kek.clone()), &mut accept),
         Err(ImportError::Unlock)
     ));
 }
@@ -756,7 +766,7 @@ fn a_refused_pointer_writes_nothing_and_a_changed_one_is_what_is_written() {
         import_v4(
             &src,
             ImportOptions {
-                unlock: V4Unlock::Kek(&kek),
+                unlock: &EnvsKek::new(kek.clone()),
                 identity: &id,
                 label: "importer",
                 recovery_codes: 1,
@@ -831,7 +841,7 @@ fn default_set_names_follow_section_12() {
     assert_eq!(default_set_name(".env"), "env");
     assert_eq!(default_set_name("Web/.ENV.local"), "web-.env.local");
     assert_eq!(default_set_name("--_x"), "x");
-    assert_eq!(default_set_name("日本"), "source");
+    assert_eq!(default_set_name("\u{65e5}\u{672c}"), "source");
     assert_eq!(default_set_name("..."), "source");
     assert_eq!(default_set_name(&"a".repeat(80)).len(), 63);
 
@@ -846,7 +856,7 @@ fn default_set_names_follow_section_12() {
         .source("s5", &format!("{long}x"));
     let kek = kek();
     let mut seen = None;
-    dry(&src, V4Unlock::Kek(&kek), &mut |p: &mut Plan| {
+    dry(&src, &EnvsKek::new(kek.clone()), &mut |p: &mut Plan| {
         seen = Some(p.clone());
         true
     })
@@ -896,7 +906,7 @@ fn colliding_sources_and_many_releases_stay_linear() {
 
     let started = std::time::Instant::now();
     let mut names = Vec::new();
-    let refused = dry(&src, V4Unlock::Kek(&kek), &mut |p: &mut Plan| {
+    let refused = dry(&src, &EnvsKek::new(kek.clone()), &mut |p: &mut Plan| {
         names = p.sets.iter().map(|s| s.set_name.clone()).collect();
         false
     });
@@ -908,7 +918,7 @@ fn colliding_sources_and_many_releases_stay_linear() {
     assert!(planned < BOUND, "plan took {planned:?}");
 
     let started = std::time::Instant::now();
-    let report = dry(&src, V4Unlock::Kek(&kek), &mut accept).unwrap();
+    let report = dry(&src, &EnvsKek::new(kek.clone()), &mut accept).unwrap();
     let written = started.elapsed();
     assert_eq!(report.sets.len(), COLLIDING);
     assert!(report.sets.iter().all(|s| s.v4 == s.v5));

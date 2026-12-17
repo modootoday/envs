@@ -105,7 +105,7 @@ pub fn decode_kek(text: &str) -> Result<Key32, CryptoError> {
 }
 
 /// An untrusted file may list many wraps; only this many unretired ones are tried.
-const MAX_WRAPS_TRIED: usize = 16;
+pub const MAX_WRAPS_TRIED: usize = 16;
 
 /// One row of the version 4 `dek_wraps` table.
 #[derive(Debug, Clone, Copy)]
