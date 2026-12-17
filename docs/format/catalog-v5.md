@@ -82,7 +82,8 @@ Hidden without a key: secret names, values, version labels, origins and alias na
 - `ctx(kind, p1, ..., pn) = lp("envs:v5") || lp(kind) || lp(p1) || ... || lp(pn)`. Every context,
   derivation input and signed message is built with `ctx`. Each `kind` is used for one purpose
   only.
-- `vectors/v5`, added with the reference implementation, holds known-answer vectors for every
+- `vectors/v5/v5-vectors.json`, made by the reference implementation
+  (`crates/envs-store/tests/vectors_v5`), holds known-answer vectors for every
   `ctx` construction, fingerprint, entry signature and hash, `use_key`, `dek_commit`, `name_mac`,
   envelope, HPKE wrap (with a fixed ephemeral key), password wrap, padding and `normalise`. It
   also holds negative cases: `S >= L`, non-canonical `R` and `A`, small-order and mixed-order

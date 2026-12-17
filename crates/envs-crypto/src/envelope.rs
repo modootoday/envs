@@ -70,7 +70,8 @@ pub fn seal(
     seal_with_nonce(key, key_epoch, &nonce, plaintext, context)
 }
 
-/// Seals with a caller-chosen nonce. Crate-private, so no caller outside can reuse a nonce.
+/// Seals with a caller-chosen nonce. Crate-private, so no caller outside can reuse a nonce;
+/// only the "test-vectors" feature re-exports it, for known-answer vectors.
 ///
 /// # Errors
 /// When the AEAD refuses the input, which happens only for absurd lengths.

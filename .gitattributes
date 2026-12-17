@@ -1,2 +1,3 @@
-# Layout fixtures are compared byte for byte; never convert their line endings.
+# Fixtures and vectors are compared byte for byte; never convert their line endings.
 tests/layouts/** -text
+vectors/v5/*.json -text

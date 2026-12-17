@@ -29,3 +29,8 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   path, a writer for every operation (a rotation refuses over unreadable live secrets unless the
   caller allows destroying them), and
   locked, durable trust records with the section 9.2 open order.
+- Version 5 known-answer vectors (`vectors/v5/v5-vectors.json`) for every `ctx` construction,
+  fingerprints, `use_key`, `dek_commit`, `name_mac`, padding, `normalise`, times, deterministic
+  CBOR, envelopes, HPKE wraps with a fixed ephemeral key, password wraps, strict Ed25519, entry
+  signatures and hashes, and a replayed two-entry catalog, with the refused cases of each. The
+  `envs-store` test `vectors_v5` checks them and, with `ENVS_WRITE_VECTORS=1`, rewrites them.
