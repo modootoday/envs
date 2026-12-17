@@ -446,6 +446,12 @@ fn cost_of(c: &Json) -> Argon2Cost {
     }
 }
 
+/// Out of bounds yet cheap to compute: below the lower bounds of m or t, or p above 4. Such a
+/// case MUST be sealed under its own cost, decided here and never from the file.
+fn sealed_under_own_cost(cost: Argon2Cost) -> bool {
+    cost.checked().is_err() && cost.p >= 1 && cost.m_kib <= 1_048_576 && cost.t <= 16
+}
+
 const PASSWORD_NOTE: &str = concat!(
     "Cases with wrap_key_without_bounds were sealed under their out-of-bounds cost, so a reader ",
     "that skips the section 7.2 bounds would open them; the others carry the valid wrap.",
@@ -490,6 +496,7 @@ pub fn password_generate() -> Json {
     let valid_wrapped = bytes_of(valid[0].get("wrapped"));
     let with = |m_kib: u32, t: u32, p: u32| Argon2Cost { m_kib, t, p };
     let unsealed = |why: &str, input: &[u8], cost: Argon2Cost| {
+        assert!(!sealed_under_own_cost(cost));
         let ctx = ctx_at(cost);
         let case = PasswordRefusal {
             why,
@@ -503,6 +510,7 @@ pub fn password_generate() -> Json {
         password_refusal(&case, None)
     };
     let sealed = |why: &str, cost: Argon2Cost| {
+        assert!(sealed_under_own_cost(cost));
         let ctx = ctx_at(cost);
         let k = fixed::argon2id_unbounded(&input, &r.salt, cost).unwrap();
         let wrapped = fixed::envelope_with_nonce(&k, 0, &r.nonce, r.key.expose(), &ctx).unwrap();
@@ -576,8 +584,7 @@ pub fn password_check(section: &Json) {
         let input = bytes_of(c.get("pwkdf_input"));
         let salt = array_of(c.get("salt"));
         let cost = cost_of(c);
-        let unbounded = c
-            .has("wrap_key_without_bounds")
+        let unbounded = sealed_under_own_cost(cost)
             .then(|| fixed::argon2id_unbounded(&input, &salt, cost).unwrap());
         let case = PasswordRefusal {
             why: c.get("why").str(),

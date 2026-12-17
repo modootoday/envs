@@ -22,13 +22,6 @@ impl Json {
         }
     }
 
-    pub fn has(&self, key: &str) -> bool {
-        match self {
-            Self::Object(fields) => fields.iter().any(|(k, _)| k == key),
-            other => panic!("not an object: {other:?}"),
-        }
-    }
-
     pub fn str(&self) -> &str {
         match self {
             Self::Str(s) => s,
