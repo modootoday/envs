@@ -201,6 +201,23 @@ fn an_item_with_a_mismatched_key_hash_is_refused() {
     ));
 }
 
+#[test]
+fn the_kek_decodes_from_standard_padded_base64_only() {
+    let all = vectors();
+    let kek = super::decode_kek("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=").unwrap();
+    assert_eq!(kek.expose().to_vec(), unhex(str_of(&all, "kek")));
+    for bad in [
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8= ",
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh-=",
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9=",
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHg==",
+        "",
+    ] {
+        assert!(matches!(super::decode_kek(bad), Err(CryptoError::Input(_))));
+    }
+}
+
 fn seal_v4_for_test(key: &Key32, iv: &[u8; 12], plaintext: &[u8], context: &[u8]) -> Vec<u8> {
     use aes_gcm::aead::{Aead, KeyInit, Payload};
     use aes_gcm::{Aes256Gcm, Nonce};

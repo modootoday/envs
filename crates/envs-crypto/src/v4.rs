@@ -59,6 +59,51 @@ impl std::fmt::Debug for Unlock<'_> {
     }
 }
 
+fn sextet(c: u8) -> Option<u32> {
+    let v = match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => return None,
+    };
+    Some(u32::from(v))
+}
+
+/// Decodes `ENVS_KEK`: exactly 32 bytes in standard base64 with padding (RFC 4648 section 4),
+/// canonical, with nothing around it.
+///
+/// # Errors
+/// `Input` for any other text; the error never repeats it.
+pub fn decode_kek(text: &str) -> Result<Key32, CryptoError> {
+    const REFUSED: CryptoError =
+        CryptoError::Input("ENVS_KEK is not 32 bytes in standard base64 with padding");
+    let bytes = text.as_bytes();
+    if bytes.len() != 44 || bytes[43] != b'=' {
+        return Err(REFUSED);
+    }
+    let mut out = Zeroizing::new([0u8; 32]);
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    let mut filled = 0usize;
+    for &c in &bytes[..43] {
+        acc = (acc << 6) | sextet(c).ok_or(REFUSED)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out[filled] = (acc >> bits).to_be_bytes()[3];
+            filled += 1;
+            acc &= (1 << bits) - 1;
+        }
+    }
+    // 43 characters carry 258 bits; the last two must be zero in a canonical encoding.
+    if acc != 0 {
+        return Err(REFUSED);
+    }
+    Ok(Key32::from_bytes(*out))
+}
+
 /// An untrusted file may list many wraps; only this many unretired ones are tried.
 const MAX_WRAPS_TRIED: usize = 16;
 
@@ -138,6 +183,12 @@ pub fn name_mac(dek: &Key32, name: &str) -> [u8; 32] {
     hmac_sha256(namespace.as_slice(), name.as_bytes())
 }
 
+/// Whether `key_hash` is the name MAC of `name`, compared in constant time.
+#[must_use]
+pub fn name_mac_matches(dek: &Key32, name: &str, key_hash: &[u8; 32]) -> bool {
+    bool::from(name_mac(dek, name).ct_eq(key_hash))
+}
+
 #[must_use]
 pub fn item_context(source_id: &str, key_hash: &[u8; 32], revision_id: &str) -> Vec<u8> {
     let hex = crate::hex::lower(key_hash);
@@ -165,7 +216,7 @@ pub fn open_item(
             .map_err(|_| CryptoError::Format("an item name is UTF-8"))?
             .to_owned(),
     );
-    if !bool::from(name_mac(dek, &name).ct_eq(key_hash)) {
+    if !name_mac_matches(dek, &name, key_hash) {
         return Err(CryptoError::Format(
             "the item name does not match its key hash",
         ));

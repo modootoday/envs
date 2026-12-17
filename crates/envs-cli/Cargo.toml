@@ -14,6 +14,9 @@ path = "src/main.rs"
 
 [dependencies]
 envs-core = { path = "../envs-core" }
+envs-crypto = { path = "../envs-crypto" }
+envs-store = { path = "../envs-store" }
+zeroize = "=1.9.2"
 
 [lints]
 workspace = true

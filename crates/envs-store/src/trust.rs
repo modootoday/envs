@@ -328,6 +328,51 @@ impl TrustStore {
         self.write(&record)
     }
 
+    /// Undoes what creating the catalog `genesis_hash` did to the store, after its file failed:
+    /// removes its record, unless `before` already held it, and gives each of its paths back to
+    /// the records of `before` that the create took it from. Nothing else changes.
+    ///
+    /// # Errors
+    /// On any I/O or record failure.
+    pub(crate) fn undo_create(
+        &self,
+        before: &[TrustRecord],
+        genesis_hash: &Hash,
+    ) -> Result<(), StoreError> {
+        // Without a record there is nothing to undo, and no lock to take in a store that
+        // may be what refused the create.
+        if before.iter().any(|b| b.genesis_hash == *genesis_hash)
+            || self.load(genesis_hash)?.is_none()
+        {
+            return Ok(());
+        }
+        let _lock = self.lock()?;
+        let Some(created) = self.load(genesis_hash)? else {
+            return Ok(());
+        };
+        for mut record in self.all()? {
+            let Some(old) = before
+                .iter()
+                .find(|b| b.genesis_hash == record.genesis_hash)
+            else {
+                continue;
+            };
+            let lost: Vec<String> = created
+                .paths
+                .iter()
+                .filter(|p| old.paths.contains(p) && !record.paths.contains(p))
+                .cloned()
+                .collect();
+            if !lost.is_empty() {
+                record.paths.extend(lost);
+                self.write(&record)?;
+            }
+        }
+        fs::remove_file(self.file_of(genesis_hash))?;
+        platform::sync_dir(&self.dir)?;
+        Ok(())
+    }
+
     /// The explicit reset of section 9.2 step 4: names the entry to trust, even backward.
     ///
     /// # Errors

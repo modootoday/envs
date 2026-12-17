@@ -104,7 +104,7 @@ fn pragma_text(conn: &Connection, name: &str) -> Result<String, StoreError> {
 }
 
 /// The settings every reader and writer applies before reading the schema.
-fn harden(conn: &Connection) -> Result<(), StoreError> {
+pub(crate) fn harden(conn: &Connection) -> Result<(), StoreError> {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_LENGTH)?;
@@ -193,7 +193,35 @@ impl Catalog {
     /// # Errors
     /// When the path exists or SQLite fails.
     pub fn create(path: &Path, catalog_id: &Uuid) -> Result<Self, StoreError> {
-        platform::private_file(OpenOptions::new().write(true).create_new(true)).open(path)?;
+        Self::create_identified(path, catalog_id).map(|(catalog, _)| catalog)
+    }
+
+    /// As create, with the id of the file made. A failure after the file exists removes it,
+    /// unless the path names another file by then.
+    pub(crate) fn create_identified(
+        path: &Path,
+        catalog_id: &Uuid,
+    ) -> Result<(Self, FileId), StoreError> {
+        let file =
+            platform::private_file(OpenOptions::new().write(true).create_new(true)).open(path)?;
+        let id = match file.metadata() {
+            Ok(meta) => FileId::of(&meta),
+            Err(e) => {
+                return Err(StoreError::Io(e).after_cleanup(Err(StoreError::File(
+                    "the new catalog could not be identified and was left in place",
+                ))));
+            }
+        };
+        drop(file);
+        match Self::fill(path, catalog_id) {
+            Ok(catalog) => Ok((catalog, id)),
+            Err(e) => {
+                Err(e.after_cleanup(platform::remove_if_same(path, id).map_err(StoreError::Io)))
+            }
+        }
+    }
+
+    fn fill(path: &Path, catalog_id: &Uuid) -> Result<Self, StoreError> {
         let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,

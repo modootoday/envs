@@ -15,6 +15,7 @@ rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled
 zeroize = "=1.9.2"
 
 [dev-dependencies]
+aes-gcm = "=0.11.1"
 curve25519-dalek = "=5.1.0"
 envs-crypto = { path = "../envs-crypto", features = ["test-vectors"] }
 hpke = { version = "=0.15.2", default-features = false, features = ["x25519"] }
