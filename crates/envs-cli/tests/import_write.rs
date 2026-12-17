@@ -207,6 +207,10 @@ fn an_identity_file_owns_a_version_4_import_that_reopens() {
     assert_eq!(wrong.status.code(), Some(1));
     assert!(text(&wrong.stderr).contains("the identity file did not open"));
     assert!(!target.exists());
+    assert!(
+        !state.exists(),
+        "a failed unlock must leave no state directory"
+    );
 
     let done = envs(&args, &state, &format!("{PASS}\n{code}\ny\n"));
     let (out, err) = (text(&done.stdout), text(&done.stderr));
@@ -285,4 +289,44 @@ fn a_plain_identity_in_a_shared_directory_needs_force() {
     let refused = envs(&dry, &t.0, "");
     assert_eq!(refused.status.code(), Some(1));
     assert!(text(&refused.stderr).contains("a plain identity file is refused here"));
+    let forced_read = [
+        p("import"),
+        p("v4"),
+        &source,
+        p("--dry-run"),
+        p("--force-plain"),
+        p("--identity"),
+        &id_path,
+    ];
+    let warned = envs(&forced_read, &t.0, "");
+    assert_eq!(warned.status.code(), Some(2));
+    let err = text(&warned.stderr);
+    assert!(
+        err.contains("read without the private-location check"),
+        "{err}"
+    );
+    assert!(err.contains("no recovery code was given"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_place_of_the_identity_file_is_refused_without_blocking() {
+    let t = Temp::new("fifo");
+    let fifo = t.path("identity");
+    let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    let source = t.path("catalog.db");
+    version_4_catalog(&source);
+    let p = Path::new;
+    let args = [
+        p("import"),
+        p("v4"),
+        &source,
+        p("--dry-run"),
+        p("--identity"),
+        &fifo,
+    ];
+    let refused = envs(&args, &t.0, "");
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(text(&refused.stderr).contains("must be a regular file"));
 }

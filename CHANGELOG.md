@@ -65,7 +65,7 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   Ed25519 private keys in a fixed-width file, sealed under a passphrase (Argon2id with the
   catalog bounds, context `identity-file`) or plain. The private keys must reproduce the stored
   public keys; no fingerprint is stored. A plain file is refused in a location group or other
-  can reach unless forced. Catalog format section 4 points to it.
+  can reach, or that another user owns, unless forced. Catalog format section 4 points to it.
 - `envs-crypto` key providers: the `KeyProvider` trait (`unlock` returns the 32-byte key of
   one wrap, `describe` a non-secret label) with a recovery code, a passphrase, an identity and
   `ENVS_KEK` (version 4 only) provider, and the identity file encoder, decoder and loader.
@@ -73,7 +73,7 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 - `envs identity new [--plain | --force-plain] <path>` creates an identity file.
   `envs import v4 <catalog.db> --identity <file> --to <new catalog>` now writes: the identity
   file becomes the owner, the trust record goes to the local state directory (`ENVS_STATE_DIR`,
-  or the platform default), and the fresh recovery codes are printed once on standard output.
+  which must be absolute, or the platform default), and the fresh recovery codes are printed once on standard output.
 - Passphrases and recovery codes are read without echo from the terminal through `rpassword`
   7.5.5 (the CLI's only new dependency, with `rtoolbox`), or one per line from piped standard
   input; never from the arguments.

@@ -1,8 +1,8 @@
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::secret::TerminalPrompt;
+use crate::state::StateDir;
 use crate::{identity, import};
 
 const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
@@ -29,7 +29,7 @@ pub struct Env {
     /// Reads secrets without echo; set only when standard input is a terminal.
     pub terminal: Option<TerminalPrompt>,
     /// The user's local state directory, which holds trust records.
-    pub state_dir: Option<PathBuf>,
+    pub state_dir: StateDir,
 }
 
 pub fn run(
@@ -123,6 +123,14 @@ mod tests {
         let (code, _, err) = call(&["import", "v4", "c.db", "--identity", "i", "--to", "n"]);
         assert_eq!(code, ExitCode::FAILURE);
         assert!(err.contains("set ENVS_STATE_DIR"));
+        let relative = Env {
+            state_dir: crate::state::StateDir::Relative,
+            ..Env::default()
+        };
+        let write = ["import", "v4", "c.db", "--identity", "i", "--to", "n"];
+        let (code, _, err) = call_with(&write, &relative, "");
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("ENVS_STATE_DIR must be an absolute path"));
     }
 
     #[test]

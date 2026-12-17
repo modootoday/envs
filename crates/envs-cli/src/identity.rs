@@ -11,6 +11,7 @@ use envs_crypto::identity_file::{
     FileError, IdentityFile, Protection, encode_plain, encode_sealed, load, save,
 };
 use envs_crypto::provider::IdentityKey;
+use zeroize::Zeroizing;
 
 use crate::secret::{self, TerminalPrompt};
 
@@ -70,7 +71,7 @@ fn sealed_bytes(
     terminal: Option<TerminalPrompt>,
     input: &mut impl BufRead,
     err: &mut impl Write,
-) -> Result<Vec<u8>, ExitCode> {
+) -> Result<Zeroizing<Vec<u8>>, ExitCode> {
     let prompt = "Passphrase for the new identity file (at least 16 characters): ";
     let Some(first) = secret::read(prompt, terminal, input, err).filter(|p| !p.is_empty()) else {
         let _ = writeln!(err, "envs: no passphrase was given");
@@ -81,13 +82,15 @@ fn sealed_bytes(
         let _ = writeln!(err, "envs: the passphrases differ; nothing was written");
         return Err(ExitCode::from(2));
     }
-    encode_sealed(identity, &first).map_err(|e| {
-        let _ = writeln!(err, "envs: {e}");
-        match e {
-            CryptoError::Input(_) => ExitCode::from(2),
-            _ => ExitCode::FAILURE,
-        }
-    })
+    encode_sealed(identity, &first)
+        .map(Zeroizing::new)
+        .map_err(|e| {
+            let _ = writeln!(err, "envs: {e}");
+            match e {
+                CryptoError::Input(_) => ExitCode::from(2),
+                _ => ExitCode::FAILURE,
+            }
+        })
 }
 
 pub fn run(
@@ -113,7 +116,7 @@ pub fn run(
         }
     };
     let bytes = if parsed.plain {
-        encode_plain(&identity).to_vec()
+        encode_plain(&identity)
     } else {
         match sealed_bytes(&identity, terminal, input, err) {
             Ok(bytes) => bytes,
@@ -152,6 +155,12 @@ pub fn unlock(
     err: &mut impl Write,
 ) -> Result<IdentityKey, ExitCode> {
     let file: IdentityFile = load(Path::new(path), force_plain).map_err(|e| report(err, &e))?;
+    if force_plain && file.protection() == Protection::Plain {
+        let _ = writeln!(
+            err,
+            "envs: warning: the plain identity file was read without the private-location check"
+        );
+    }
     let passphrase = match file.protection() {
         Protection::Plain => None,
         Protection::Passphrase => {

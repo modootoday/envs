@@ -1,5 +1,5 @@
 //! Identity files on disk: exclusive creation with private modes, and the private-location
-//! check that a plain file must pass (identity-v1 section 5).
+//! check that a plain file must pass (identity-v1 section 6).
 
 use std::fmt;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
@@ -52,10 +52,35 @@ fn mode_open_to_others(meta: &Metadata) -> bool {
     meta.permissions().mode() & 0o077 != 0
 }
 
+/// The owner rule of section 6.1: the file and its directory belong to the user running envs.
 #[cfg(unix)]
-fn same_owner(a: &Metadata, b: &Metadata) -> bool {
+pub(super) fn owner_problem(euid: u32, file_uid: u32, dir_uid: u32) -> Option<&'static str> {
+    if file_uid != euid {
+        return Some("the file is owned by another user");
+    }
+    if dir_uid != euid {
+        return Some("its directory is owned by another user");
+    }
+    None
+}
+
+/// The effective user id, as the owner of a new file; std has no call for it without unsafe.
+#[cfg(unix)]
+pub(super) fn effective_uid() -> Result<u32, FileError> {
     use std::os::unix::fs::MetadataExt;
-    a.uid() == b.uid()
+    let unknown = FileError::NotPrivate("the current user could not be determined");
+    let Ok(tag) = crate::random::bytes::<16>() else {
+        return Err(unknown);
+    };
+    let path = std::env::temp_dir().join(format!("envs-uid-probe-{}", crate::hex::lower(&tag)));
+    let Ok(probe) = private_options(OpenOptions::new().write(true).create_new(true)).open(&path)
+    else {
+        return Err(unknown);
+    };
+    let uid = probe.metadata().map(|meta| meta.uid());
+    drop(probe);
+    let _ = fs::remove_file(&path);
+    uid.map_err(|_| unknown)
 }
 
 #[cfg(unix)]
@@ -71,7 +96,7 @@ fn parent_of(path: &Path) -> &Path {
     }
 }
 
-/// The directory test of section 5; without Unix modes there is nothing this code can read.
+/// The directory mode test of section 6; without Unix modes there is nothing this code can read.
 fn check_dir(dir: &Path) -> Result<Metadata, FileError> {
     let meta = fs::metadata(dir)?;
     #[cfg(unix)]
@@ -83,7 +108,7 @@ fn check_dir(dir: &Path) -> Result<Metadata, FileError> {
     Ok(meta)
 }
 
-/// The file tests of section 5, on the file as opened, against its directory.
+/// The file tests of section 6, on the file as opened, against its directory and the user.
 fn check_file(link: &Metadata, opened: &Metadata, dir: &Metadata) -> Result<(), FileError> {
     if link.file_type().is_symlink() {
         return Err(FileError::NotPrivate("the path is a symbolic link"));
@@ -100,10 +125,12 @@ fn check_file(link: &Metadata, opened: &Metadata, dir: &Metadata) -> Result<(), 
                 "the file grants access to group or other",
             ));
         }
-        if !same_owner(opened, dir) {
-            return Err(FileError::NotPrivate(
-                "the file and its directory have different owners",
-            ));
+        let (file_uid, dir_uid) = (
+            std::os::unix::fs::MetadataExt::uid(opened),
+            std::os::unix::fs::MetadataExt::uid(dir),
+        );
+        if let Some(why) = owner_problem(effective_uid()?, file_uid, dir_uid) {
+            return Err(FileError::NotPrivate(why));
         }
     }
     #[cfg(not(unix))]
@@ -147,6 +174,24 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
+/// The new file is owned by the user who created it, so comparing it with the directory
+/// applies the owner rule without learning the user id another way.
+fn fill(file: &mut File, bytes: &[u8], checked_dir: Option<&Metadata>) -> Result<(), FileError> {
+    #[cfg(unix)]
+    if let Some(dir) = checked_dir {
+        use std::os::unix::fs::MetadataExt;
+        let creator = file.metadata()?.uid();
+        if let Some(why) = owner_problem(creator, creator, dir.uid()) {
+            return Err(FileError::NotPrivate(why));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = checked_dir;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
 /// Writes `bytes` to a new file at `path`, mode 0600, creating missing directories with mode
 /// 0700. A plain file is refused in a directory that is not private unless `force_plain`.
 ///
@@ -159,38 +204,46 @@ pub fn save(path: &Path, bytes: &[u8], force_plain: bool) -> Result<(), FileErro
     let decoded = IdentityFile::decode(bytes)?;
     let dir = parent_of(path);
     private_dirs(DirBuilder::new().recursive(true)).create(dir)?;
-    if decoded.protection() == Protection::Plain && !force_plain {
-        check_dir(dir)?;
-    }
+    let checked = decoded.protection() == Protection::Plain && !force_plain;
+    let dir_meta = if checked { Some(check_dir(dir)?) } else { None };
     let mut file = match private_options(OpenOptions::new().write(true).create_new(true)).open(path)
     {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(FileError::Exists),
         Err(e) => return Err(e.into()),
     };
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    if let Err(e) = written {
+    if let Err(e) = fill(&mut file, bytes, dir_meta.as_ref()) {
         drop(file);
         let _ = fs::remove_file(path);
-        return Err(e.into());
+        return Err(e);
     }
     sync_dir(dir)?;
     Ok(())
 }
 
 /// Reads and decodes the identity file at `path`. A plain file must pass the private-location
-/// check of section 5 unless `force_plain`; a sealed one is protected by its passphrase.
+/// check of section 6 unless `force_plain`; a sealed one is protected by its passphrase.
 ///
 /// # Errors
 /// `NotPrivate`, `Crypto` for a file that does not decode, `Io` for any file error.
 pub fn load(path: &Path, force_plain: bool) -> Result<IdentityFile, FileError> {
+    let not_regular = FileError::Crypto(CryptoError::Format(
+        "an identity file must be a regular file",
+    ));
     let link = fs::symlink_metadata(path)?;
+    // Opening a FIFO blocks until a writer appears, so the type is checked before the open too.
+    let target = if link.file_type().is_symlink() {
+        fs::metadata(path)?
+    } else {
+        link.clone()
+    };
+    if !target.is_file() {
+        return Err(not_regular);
+    }
     let file = File::open(path)?;
     let opened = file.metadata()?;
     if !opened.is_file() {
-        return Err(FileError::Crypto(CryptoError::Format(
-            "an identity file must be a regular file",
-        )));
+        return Err(not_regular);
     }
     let mut bytes = Zeroizing::new(Vec::with_capacity(SEALED_LEN + 1));
     (&file)

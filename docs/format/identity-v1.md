@@ -121,11 +121,24 @@ the directory that contains it:
 - the path is not a symbolic link, and it names a regular file
 - the file mode grants no permission to group or other (`mode & 0o077 = 0`)
 - the directory mode grants no permission to group or other
-- the file and the directory have the same owner
+- the file and the directory are both owned by the effective user running envs, as OpenSSH's
+  StrictModes requires; a privileged user reading another user's file is refused too
 
 A location that fails any of these is **shared**. A world-writable temporary directory, a home
 directory readable by others and a directory owned by another user are all shared. A reader
-that cannot obtain the metadata it needs treats the location as shared.
+that cannot obtain the metadata it needs, or the effective user id, treats the location as
+shared.
+
+Only the directory that immediately contains the file is checked, not its ancestors. A user's
+files commonly sit below directories that others may list, such as `/home`; refusing those
+would refuse nearly every real path, while an ancestor writable by others is already a
+compromise of the user's whole home, which no check on one file can repair.
+
+The reference implementation learns the effective user id without platform calls outside its
+standard library: a writer compares the directory's owner with the owner of the file it has
+just created, and a reader creates a probe file with a random name and mode 0600 in the
+temporary directory, reads its owner and removes it. Behaviour without Unix permission bits is
+described below and is unchanged by this rule.
 
 Systems without Unix permission bits express access with ACLs. The reference implementation
 does not read them yet and relies on the user's profile directory, as it does for trust
@@ -136,7 +149,11 @@ records; an implementation SHOULD apply an equivalent ACL check where it can.
 - A plain identity file in a shared location MUST be refused, by a writer before it creates the
   file and by a reader before it uses the keys.
 - A passphrase file is not refused for its location: its keys are sealed. Writers still create
-  it with mode 0600.
+  it with mode 0600. So a sealed file may sit in a shared place, but a plain file put there is
+  refused unless forced. Someone with write access to that place therefore cannot swap a sealed
+  file for a plain one holding a key they chose; a forced read is the user's own risk.
+- A reader refuses a path that is not a regular file, after following a symbolic link, before
+  it opens it: opening a FIFO or a device can block or return endless bytes.
 - A reader reads at most one byte more than the longest valid file (215 bytes) and refuses
   anything longer.
 
@@ -144,7 +161,7 @@ records; an implementation SHOULD apply an equivalent ACL check where it can.
 
 The user MAY force a plain file into a shared location for one command, for example
 `envs identity new --force-plain`. Forcing is never a default, is never stored, and a writer
-that forces SHOULD say that it skipped the check.
+or reader that forces SHOULD say that it skipped the check.
 
 ## 7. Refused cases
 
@@ -158,6 +175,7 @@ An implementation MUST refuse each of these:
 - a plain file whose private keys do not reproduce its public keys
 - an unclamped `x25519_secret`, though it names the same key
 - a plain file in a shared location, unless forced
+- a path that is not a regular file, before it is opened
 - a passphrase with unassigned code points or shorter than 16 characters, when writing
 
 The reference implementation's tests (`crates/envs-crypto/src/identity_file/tests.rs`) build a

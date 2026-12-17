@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::args::{Env, Kek};
 use crate::secret::{self, TerminalPrompt};
+use crate::state::StateDir;
 
 pub const USAGE: &str = "Usage: envs import v4 <catalog.db> --identity <file> --to <new catalog> \
 [--force-plain] [--set <alias>=<set name>]...\n       envs import v4 <catalog.db> --dry-run \
@@ -256,16 +257,38 @@ fn owner(
     })
 }
 
-fn target<'a>(parsed: &'a Args, env: &Env, err: &mut impl Write) -> Result<Target<'a>, ExitCode> {
-    let Some(to) = &parsed.to else {
+/// Where the trust record will go, checked before any key work; nothing is created yet.
+fn trust_dir<'e>(
+    parsed: &Args,
+    env: &'e Env,
+    err: &mut impl Write,
+) -> Result<Option<&'e Path>, ExitCode> {
+    if parsed.to.is_none() {
+        return Ok(None);
+    }
+    match &env.state_dir {
+        StateDir::Found(dir) => Ok(Some(dir)),
+        StateDir::Relative => {
+            let _ = writeln!(err, "envs: ENVS_STATE_DIR must be an absolute path");
+            Err(ExitCode::from(2))
+        }
+        StateDir::Unset => {
+            let _ = writeln!(
+                err,
+                "envs: no local state directory for the trust record; set ENVS_STATE_DIR"
+            );
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
+fn target<'a>(
+    parsed: &'a Args,
+    state: Option<&Path>,
+    err: &mut impl Write,
+) -> Result<Target<'a>, ExitCode> {
+    let (Some(to), Some(state)) = (&parsed.to, state) else {
         return Ok(Target::DryRun);
-    };
-    let Some(state) = &env.state_dir else {
-        let _ = writeln!(
-            err,
-            "envs: no local state directory for the trust record; set ENVS_STATE_DIR"
-        );
-        return Err(ExitCode::FAILURE);
     };
     match TrustStore::new(&state.join("trust")) {
         Ok(trust) => Ok(Target::Write {
@@ -297,8 +320,8 @@ pub fn run(
         err,
         "envs: stop every envs 0.x process that may write this catalog; it is copied without a lock."
     );
-    let target = match target(&parsed, env, err) {
-        Ok(target) => target,
+    let state = match trust_dir(&parsed, env, err) {
+        Ok(state) => state,
         Err(code) => return code,
     };
     let owner = match owner(&parsed, env.terminal, input, err) {
@@ -307,6 +330,10 @@ pub fn run(
     };
     let unlock = match unlock_secret(&env.kek, env.terminal, input, err) {
         Ok(unlock) => unlock,
+        Err(code) => return code,
+    };
+    let target = match target(&parsed, state, err) {
+        Ok(target) => target,
         Err(code) => return code,
     };
     let mut unknown_alias = false;

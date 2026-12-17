@@ -321,4 +321,49 @@ mod disk {
             Err(FileError::Io(_) | FileError::Crypto(_))
         ));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_before_it_is_opened() {
+        let t = Temp::new("fifo");
+        std::fs::create_dir_all(&t.0).unwrap();
+        let fifo = t.0.join("identity");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let link = t.0.join("link");
+        std::os::unix::fs::symlink(&fifo, &link).unwrap();
+        for path in [&fifo, &link] {
+            for forced in [false, true] {
+                assert!(matches!(
+                    load(path, forced),
+                    Err(FileError::Crypto(crate::CryptoError::Format(_)))
+                ));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_owner_rule_compares_with_the_user_running_envs() {
+        use crate::identity_file::disk::{effective_uid, owner_problem};
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(owner_problem(1000, 1000, 1000), None);
+        assert_eq!(
+            owner_problem(0, 1000, 1000),
+            Some("the file is owned by another user")
+        );
+        assert_eq!(
+            owner_problem(1000, 1000, 0),
+            Some("its directory is owned by another user")
+        );
+        let t = Temp::new("owner");
+        std::fs::create_dir_all(&t.0).unwrap();
+        let probe = t.0.join("probe");
+        std::fs::write(&probe, b"x").unwrap();
+        let mine = std::fs::metadata(&probe).unwrap().uid();
+        assert_eq!(effective_uid().unwrap(), mine);
+    }
 }

@@ -96,7 +96,7 @@ pub fn context(prefix: &[u8]) -> Vec<u8> {
     ctx("identity-file", &[prefix])
 }
 
-/// A plain file. Its privacy rests on the file mode alone (section 5 of identity-v1).
+/// A plain file. Its privacy rests on the file mode alone (section 6 of identity-v1).
 #[must_use]
 pub fn encode_plain(identity: &Identity) -> Zeroizing<Vec<u8>> {
     let mut out = Zeroizing::new(header(KIND_PLAIN, identity));
