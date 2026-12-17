@@ -210,7 +210,7 @@ fn check_schema(conn: &Connection) -> Result<(), ImportError> {
         .map_err(|_| ImportError::Source("the file is not an SQLite database"))?;
     while let Some(row) = rows.next()? {
         let (kind, name, table) = (text(row, 0)?, text(row, 1)?, text(row, 2)?);
-        let kind_is_table = kind.as_deref() == Some("table");
+        let has_root = matches!(kind.as_deref(), Some("table" | "index"));
         let ok = match (kind, name, table) {
             (Some(k), Some(n), Some(t)) => allowed(&k, &n, &t),
             _ => false,
@@ -220,8 +220,9 @@ fn check_schema(conn: &Connection) -> Result<(), ImportError> {
                 "sqlite_schema holds a row a version 4 catalog never has",
             ));
         }
-        // Every virtual table, and no stored one, has root page 0; the SQL text can hide it.
-        if kind_is_table && matches!(row.get_ref(3)?, ValueRef::Integer(0)) {
+        // A virtual table has root page 0, and SQLite also reads a blob as 0; a stored
+        // table or index always has a positive integer root page.
+        if has_root && !matches!(row.get_ref(3)?, ValueRef::Integer(n) if n > 0) {
             return Err(ImportError::Source("a table is a virtual table"));
         }
     }

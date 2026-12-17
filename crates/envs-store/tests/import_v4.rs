@@ -505,6 +505,23 @@ fn virtual_tables_and_hidden_columns_are_refused_under_allowed_names() {
             "{change}"
         );
     }
+    // SQLite reads a blob root page as 0, so it must be refused before any module loads.
+    let t = Temp::new("import-vtab-blob");
+    let src = t.path("catalog.db");
+    standard(&src);
+    Connection::open(&src)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE watch_targets; CREATE VIRTUAL TABLE watch_targets USING dbstat; \
+             PRAGMA writable_schema = ON; \
+             UPDATE sqlite_schema SET rootpage = CAST(char(48) AS BLOB) WHERE name = 'watch_targets'; \
+             PRAGMA writable_schema = OFF",
+        )
+        .unwrap();
+    assert!(matches!(
+        dry(&src, V4Unlock::Kek(&kek), &mut accept),
+        Err(ImportError::Source("a table is a virtual table"))
+    ));
 }
 
 #[test]
