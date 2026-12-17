@@ -19,7 +19,7 @@ use envs_crypto::{Key32, hex, random};
 use envs_store::import_v4::{
     ImportError, ImportOptions, Plan, Report, SkipReason, Target, default_set_name, import_v4,
 };
-use envs_store::{ReadError, Selector, Session, TrustStore, Unlock};
+use envs_store::{ReadError, Selector, Session, Unlock};
 use json::{Json, parse};
 use rusqlite::{Connection, params};
 
@@ -604,7 +604,7 @@ fn a_write_refused_by_the_trust_store_leaves_nothing_and_a_retry_works() {
     let trust = t.trust("trust");
     let id = ident();
     let kek = kek();
-    let write = |trust: TrustStore| {
+    let write = |trust: envs_store::TrustStore| {
         import_v4(
             &src,
             ImportOptions {
