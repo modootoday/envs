@@ -17,7 +17,7 @@ use crate::tile::{Layout, Scan, assemble};
 const FILE_MAX: usize = 64 * 1024 * 1024 - 1;
 
 /// Past `FILE_MAX`, `read_full_stream` reads as far as its buffer's usable size, which the
-/// allocator rounds up; 64 KiB covers the largest page size, and every longer file fails.
+/// allocator rounds up; 64 KiB covers the usual page sizes, and a longer file fails there.
 const FILE_BAND: usize = 64 * 1024;
 
 /// The longest `key=value` string that passes `env_assignment_is_valid` on every host: POSIX

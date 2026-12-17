@@ -44,7 +44,8 @@ later assignment of the same key wins.
 - A file of up to 67108863 bytes (64 MiB minus one) always loads. A longer one loads only if
   it fits in the read buffer, whose size the allocator rounds up, usually by less than a
   page: envs refuses files up to 64 KiB past the limit as `unconfirmed`, and longer files,
-  which always fail, as `file-too-large`.
+  which fail with the usual page sizes, as `file-too-large`. A host whose allocator uses
+  huge pages for large buffers can load a little more; envs does not model that.
 - An assignment whose `key=value` text is longer than 131071 bytes passes systemd's check only
   where `ARG_MAX` is larger than its 128 KiB minimum; otherwise systemd drops it, and the
   earlier value of the same key with it. envs refuses it (`assignment-too-long`).
