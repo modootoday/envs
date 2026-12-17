@@ -83,7 +83,7 @@ pub fn argon2id(input: &[u8], salt: &[u8], cost: Argon2Cost) -> Result<Key32, Cr
 }
 
 /// Argon2id version 0x13 with a 32-byte output; the secret is empty outside known-answer tests.
-fn argon2id_with(
+pub(crate) fn argon2id_with(
     input: &[u8],
     salt: &[u8],
     params: argon2::Params,

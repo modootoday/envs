@@ -1,6 +1,7 @@
 //! Known-answer vectors of catalog format version 5 (vectors/v5/v5-vectors.json): each test
 //! recomputes one section from the inputs in the file and needs every output byte for byte,
-//! and every refused case refused. `ENVS_WRITE_VECTORS=1` rewrites the file from fixed seeds.
+//! and every refused case refused. `ENVS_WRITE_VECTORS=1` rewrites the file from fixed seeds,
+//! and then every test checks the fresh output instead of reading the file being written.
 
 mod catalog;
 mod cbor;
@@ -11,12 +12,15 @@ mod primitives;
 mod seal;
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use json::{Json, obj, s};
 
 const NOTE: &str = concat!(
     "Every key, seed, nonce, salt, passphrase and recovery code in this file is fixed test ",
-    "material, never a real secret: keys, ids, salts and nonces are SHA-256 of public labels.",
+    "material, never a real secret: keys, ids, salts and nonces are SHA-256 of public labels. ",
+    "Refusing each refused case is normative; the error, reason, at_seq, equation and ",
+    "discriminating fields are informative, recording what the reference implementation reports.",
 );
 
 const MADE_BY: &str = concat!(
@@ -30,6 +34,8 @@ fn path() -> PathBuf {
 
 fn generate() -> Json {
     let schedule = primitives::key_schedule_generate();
+    let password_wrap = seal::password_generate();
+    let catalog = catalog::catalog_generate(&password_wrap);
     obj([
         ("note", s(NOTE)),
         (
@@ -48,22 +54,37 @@ fn generate() -> Json {
         ("cbor", cbor::generate()),
         ("envelope", seal::envelope_generate()),
         ("recipient_wrap", seal::recipient_generate()),
-        ("password_wrap", seal::password_generate()),
+        ("password_wrap", password_wrap),
         ("signature", ed25519::generate()),
         ("entry", catalog::entries_generate()),
-        ("catalog", catalog::catalog_generate()),
+        ("catalog", catalog),
     ])
 }
 
+fn writing() -> bool {
+    std::env::var("ENVS_WRITE_VECTORS").as_deref() == Ok("1")
+}
+
+/// Generated once per test process: the Argon2id cases dominate the run.
+fn generated() -> &'static Json {
+    static ONCE: OnceLock<Json> = OnceLock::new();
+    ONCE.get_or_init(generate)
+}
+
+/// The stored file, or the fresh output while it is being rewritten, so no test reads a
+/// half-written file.
 fn file() -> Json {
+    if writing() {
+        return generated().clone();
+    }
     let text = std::fs::read_to_string(path()).expect("vectors/v5/v5-vectors.json is readable");
     json::parse(&text)
 }
 
 #[test]
 fn file_is_what_the_generator_writes() {
-    let text = generate().render();
-    if std::env::var_os("ENVS_WRITE_VECTORS").is_some() {
+    let text = generated().render();
+    if writing() {
         std::fs::create_dir_all(path().parent().unwrap()).unwrap();
         std::fs::write(path(), &text).unwrap();
         return;

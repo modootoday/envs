@@ -1,5 +1,5 @@
 {
-  "note": "Every key, seed, nonce, salt, passphrase and recovery code in this file is fixed test material, never a real secret: keys, ids, salts and nonces are SHA-256 of public labels.",
+  "note": "Every key, seed, nonce, salt, passphrase and recovery code in this file is fixed test material, never a real secret: keys, ids, salts and nonces are SHA-256 of public labels. Refusing each refused case is normative; the error, reason, at_seq, equation and discriminating fields are informative, recording what the reference implementation reports.",
   "format": "envs catalog format version 5, docs/format/catalog-v5.md",
   "made_by": "envs-store tests/vectors_v5: ENVS_WRITE_VECTORS=1 cargo test -p envs-store --test vectors_v5",
   "ctx": [
@@ -518,31 +518,31 @@
         "error": "auth"
       },
       {
-        "why": "format byte 1",
+        "why": "format byte 1, tag valid over that header",
         "key": "f2fb276a080f51b30f1eafa25cbb8d3a21157ede5e816fb053294586b47dab06",
         "context": "00000007656e76733a7635000000077365742d64656b00000010656c05e23831726e91f9f35d5649e88f00000010eef31a37ce737306882a1e869fe55cfb00000004000000010000000400000001",
-        "envelope": "454e56430100000001188ce3c39565151eb3868d472640d87395bc62370ee40547342efa4eae16c9a36fad91b9897cc8d266b9813b3ecd525ba260d4e389382a8bf51c19bb64fd744657a11969e80f641e9b",
+        "envelope": "454e56430100000001188ce3c39565151eb3868d472640d87395bc62370ee40547342efa4eae16c9a36fad91b9897cc8d266b9813b3ecd525ba260d4e389382a8bf5c6d062f7e6376465598a98e32cbf671e",
         "error": "auth"
       },
       {
-        "why": "format byte 3",
+        "why": "format byte 3, tag valid over that header",
         "key": "f2fb276a080f51b30f1eafa25cbb8d3a21157ede5e816fb053294586b47dab06",
         "context": "00000007656e76733a7635000000077365742d64656b00000010656c05e23831726e91f9f35d5649e88f00000010eef31a37ce737306882a1e869fe55cfb00000004000000010000000400000001",
-        "envelope": "454e56430300000001188ce3c39565151eb3868d472640d87395bc62370ee40547342efa4eae16c9a36fad91b9897cc8d266b9813b3ecd525ba260d4e389382a8bf51c19bb64fd744657a11969e80f641e9b",
+        "envelope": "454e56430300000001188ce3c39565151eb3868d472640d87395bc62370ee40547342efa4eae16c9a36fad91b9897cc8d266b9813b3ecd525ba260d4e389382a8bf56d6113d213b22849e9a839edf208d517",
         "error": "auth"
       },
       {
-        "why": "nonce length 12",
+        "why": "nonce length byte 12 before the 24 nonce bytes, tag valid over that header",
         "key": "f2fb276a080f51b30f1eafa25cbb8d3a21157ede5e816fb053294586b47dab06",
         "context": "00000007656e76733a7635000000077365742d64656b00000010656c05e23831726e91f9f35d5649e88f00000010eef31a37ce737306882a1e869fe55cfb00000004000000010000000400000001",
-        "envelope": "454e564302000000010c8ce3c39565151eb3868d47262efa4eae16c9a36fad91b9897cc8d266b9813b3ecd525ba260d4e389382a8bf51c19bb64fd744657a11969e80f641e9b",
+        "envelope": "454e564302000000010c8ce3c39565151eb3868d472640d87395bc62370ee40547342efa4eae16c9a36fad91b9897cc8d266b9813b3ecd525ba260d4e389382a8bf5d1cb11b1ae92e233810c8c4db90467d4",
         "error": "auth"
       },
       {
-        "why": "magic is not ENVC",
+        "why": "magic ENVD, tag valid over that header",
         "key": "f2fb276a080f51b30f1eafa25cbb8d3a21157ede5e816fb053294586b47dab06",
         "context": "00000007656e76733a7635000000077365742d64656b00000010656c05e23831726e91f9f35d5649e88f00000010eef31a37ce737306882a1e869fe55cfb00000004000000010000000400000001",
-        "envelope": "454e56440200000001188ce3c39565151eb3868d472640d87395bc62370ee40547342efa4eae16c9a36fad91b9897cc8d266b9813b3ecd525ba260d4e389382a8bf51c19bb64fd744657a11969e80f641e9b",
+        "envelope": "454e56440200000001188ce3c39565151eb3868d472640d87395bc62370ee40547342efa4eae16c9a36fad91b9897cc8d266b9813b3ecd525ba260d4e389382a8bf56571287b3a57389f30ea6dcbb41a9b10",
         "error": "auth"
       },
       {
@@ -576,6 +576,7 @@
     ]
   },
   "recipient_wrap": {
+    "note": "sk_e_clamped is SerializePrivateKey(skE) of RFC 9180 section 7.1.2, the clamped scalar, unlike the skEm listings of RFC 9180 Appendix A; enc is its public key.",
     "valid": [
       {
         "recipient_x25519_secret": "ea700de4fa99f5dc89a56279322b2200bbe4c8214663fa23f284194de2b51fb7",
@@ -587,7 +588,7 @@
         "info": "00000007656e76733a76350000000e777261702d726563697069656e7400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000105e93c555fe367b0ea218eb7c823ef7ad00000034787067723275726535727578646d6b68363366687668323567733574376d7033713437786d6a74356e32656b70357137697a7871",
         "key": "f2fb276a080f51b30f1eafa25cbb8d3a21157ede5e816fb053294586b47dab06",
         "ikm_e": "d8da6009484fe6a291c0b9f75edf393f918ebed8ee128cfa188002184c95603c",
-        "sk_e": "101b44a4593d604edd9e047eb5dbdcfa1968ba03b70d9c1a2f62e32e7365df4a",
+        "sk_e_clamped": "101b44a4593d604edd9e047eb5dbdcfa1968ba03b70d9c1a2f62e32e7365df4a",
         "enc": "e20dc411a10844f0b010bf104c011fb84ac727db7ea3e51bcc4ac1d68f85ec2c",
         "wrapped": "e20dc411a10844f0b010bf104c011fb84ac727db7ea3e51bcc4ac1d68f85ec2c25d190bd145274795b7ade175702aa0be311fbf1bbd46b06c626f921f870b5c59e4f7661414d31a298966a415ebaa3f2"
       },
@@ -601,7 +602,7 @@
         "info": "00000007656e76733a76350000000e777261702d726563697069656e7400000010656c05e23831726e91f9f35d5649e88f00000014eef31a37ce737306882a1e869fe55cfb0000000100000010b11ddbd5a594759dac1637d218dde573000000346d6f35673479616833756d6473756774707563363467727966727a70666f736664376d3365366c34656365327876697772627071",
         "key": "0afa482b18f5b5957e5b656313f0f2985ba84c4569d91cedf370ebe2b216358d",
         "ikm_e": "206f71b580bff3708c1408f36b373a53568765a72d3666068fe268d6f3770cab",
-        "sk_e": "80c2173b18327e4e4a675183db2ea1ccc1ca2d27390107e4ae904fcd9866e157",
+        "sk_e_clamped": "80c2173b18327e4e4a675183db2ea1ccc1ca2d27390107e4ae904fcd9866e157",
         "enc": "482046fa9829ab486d50a331fb7e523904540d5e4a21514035a335a151109443",
         "wrapped": "482046fa9829ab486d50a331fb7e523904540d5e4a21514035a335a1511094436c26313ee064c99379357b7f2ec2d534526f52e3ffd30e7a45c9a64589ad0c0512d177d362398de0a4ec457539870cea"
       }
@@ -669,23 +670,44 @@
         "error": "format"
       },
       {
-        "why": "a point of order 8",
+        "why": "u = p - 1, small order",
+        "recipient_x25519_public": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "error": "format"
+      },
+      {
+        "why": "a point of order 8, the first",
         "recipient_x25519_public": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
         "error": "format"
       },
       {
-        "why": "u = p, not canonical",
+        "why": "a point of order 8, the second",
+        "recipient_x25519_public": "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+        "error": "format"
+      },
+      {
+        "why": "u = p, not canonical and 0 mod p",
         "recipient_x25519_public": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
         "error": "format"
       },
       {
-        "why": "bit 255 set",
+        "why": "u = p + 1, not canonical and 1 mod p",
+        "recipient_x25519_public": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "error": "format"
+      },
+      {
+        "why": "u = p + 9, not canonical, the base point mod p, not of small order",
+        "recipient_x25519_public": "f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "error": "format"
+      },
+      {
+        "why": "bit 255 set on a valid key",
         "recipient_x25519_public": "56969df88843f84eac76201216ffbbfa761ce0d76cc3af1d9988825d614786d5",
         "error": "format"
       }
     ]
   },
   "password_wrap": {
+    "note": "Cases with wrap_key_without_bounds were sealed under their out-of-bounds cost, so a reader that skips the section 7.2 bounds would open them; the others carry the valid wrap.",
     "valid": [
       {
         "method": "recovery",
@@ -724,74 +746,77 @@
     ],
     "invalid": [
       {
-        "why": "m below 65536 KiB",
+        "why": "m below 65536 KiB, sealed at m = 65535",
         "method": "recovery",
         "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
         "salt": "854221627dc17fbdb3ab01b82fc0a51f",
         "m": 65535,
         "t": 3,
         "p": 1,
-        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000030000000400000001",
-        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596c2dae67e9d86e016e2c2fc50cd2ababf4bf84656161ec14606fecdf408287fc4f57fdb6306f00fe911131d319bbb0f8",
+        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040000ffff00000004000000030000000400000001",
+        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a65993d14cee073ce7f7c0349d44086992451e3e6a020728f25b87f19601a8edff01feff7f59e8018e8bf1ae7c1f3a9ee3c2",
+        "wrap_key_without_bounds": "7d66ea752cac13403d0c31f3b4aa7cee00dfee87c7e7d53883348419d9a63254",
         "error": "params"
       },
       {
-        "why": "m above 1048576 KiB",
-        "method": "recovery",
-        "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
-        "salt": "854221627dc17fbdb3ab01b82fc0a51f",
-        "m": 1048577,
-        "t": 3,
-        "p": 1,
-        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000030000000400000001",
-        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596c2dae67e9d86e016e2c2fc50cd2ababf4bf84656161ec14606fecdf408287fc4f57fdb6306f00fe911131d319bbb0f8",
-        "error": "params"
-      },
-      {
-        "why": "t below 3",
+        "why": "t below 3, sealed at t = 2",
         "method": "recovery",
         "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
         "salt": "854221627dc17fbdb3ab01b82fc0a51f",
         "m": 65536,
         "t": 2,
         "p": 1,
-        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000030000000400000001",
-        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596c2dae67e9d86e016e2c2fc50cd2ababf4bf84656161ec14606fecdf408287fc4f57fdb6306f00fe911131d319bbb0f8",
+        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000020000000400000001",
+        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a659244bf489f7cf6a193ce936d28f6bcd22afb2f405802da22d5731e571e6d693fb50e2aedd639645d40b7a55d3c005855a",
+        "wrap_key_without_bounds": "e4ed4d08530193ff3dea556f2f3d847e298188f6b33263cdcf35adf47b753d42",
         "error": "params"
       },
       {
-        "why": "t above 16",
-        "method": "recovery",
-        "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
-        "salt": "854221627dc17fbdb3ab01b82fc0a51f",
-        "m": 65536,
-        "t": 17,
-        "p": 1,
-        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000030000000400000001",
-        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596c2dae67e9d86e016e2c2fc50cd2ababf4bf84656161ec14606fecdf408287fc4f57fdb6306f00fe911131d319bbb0f8",
-        "error": "params"
-      },
-      {
-        "why": "p of 0",
-        "method": "recovery",
-        "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
-        "salt": "854221627dc17fbdb3ab01b82fc0a51f",
-        "m": 65536,
-        "t": 3,
-        "p": 0,
-        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000030000000400000001",
-        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596c2dae67e9d86e016e2c2fc50cd2ababf4bf84656161ec14606fecdf408287fc4f57fdb6306f00fe911131d319bbb0f8",
-        "error": "params"
-      },
-      {
-        "why": "p above 4",
+        "why": "p above 4, sealed at p = 5",
         "method": "recovery",
         "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
         "salt": "854221627dc17fbdb3ab01b82fc0a51f",
         "m": 65536,
         "t": 3,
         "p": 5,
-        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000030000000400000001",
+        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000030000000400000005",
+        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596ca920a5eb784a58c7d5fe41da2fc9d503fdf4fce5e9fab97500939185291039fcb9f85e4c26df015d684d27db86abd9",
+        "wrap_key_without_bounds": "99f22cd610ecd891ba5e7cf37f3e44d76eaa1f061c9934124b5669c79c8a726a",
+        "error": "params"
+      },
+      {
+        "why": "m above 1048576 KiB, not sealed at that cost",
+        "method": "recovery",
+        "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
+        "salt": "854221627dc17fbdb3ab01b82fc0a51f",
+        "m": 1048577,
+        "t": 3,
+        "p": 1,
+        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040010000100000004000000030000000400000001",
+        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596c2dae67e9d86e016e2c2fc50cd2ababf4bf84656161ec14606fecdf408287fc4f57fdb6306f00fe911131d319bbb0f8",
+        "error": "params"
+      },
+      {
+        "why": "t above 16, not sealed at that cost",
+        "method": "recovery",
+        "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
+        "salt": "854221627dc17fbdb3ab01b82fc0a51f",
+        "m": 65536,
+        "t": 17,
+        "p": 1,
+        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000110000000400000001",
+        "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596c2dae67e9d86e016e2c2fc50cd2ababf4bf84656161ec14606fecdf408287fc4f57fdb6306f00fe911131d319bbb0f8",
+        "error": "params"
+      },
+      {
+        "why": "p of 0, which Argon2id cannot compute",
+        "method": "recovery",
+        "pwkdf_input": "384d41314e584b345230515a5437564832433957443545364659",
+        "salt": "854221627dc17fbdb3ab01b82fc0a51f",
+        "m": 65536,
+        "t": 3,
+        "p": 0,
+        "context": "00000007656e76733a76350000000d777261702d70617373776f726400000010656c05e23831726e91f9f35d5649e88f000000140000000000000000000000000000000000000001000000108615478e00ab758399f756515c737def000000087265636f7665727900000010854221627dc17fbdb3ab01b82fc0a51f000000040001000000000004000000030000000400000000",
         "wrapped": "454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a6596c2dae67e9d86e016e2c2fc50cd2ababf4bf84656161ec14606fecdf408287fc4f57fdb6306f00fe911131d319bbb0f8",
         "error": "params"
       },
@@ -810,6 +835,7 @@
     ]
   },
   "signature": {
+    "note": "equation is what a lenient check says of the same bytes: encodings decoded leniently, S reduced mod L, no key checks. discriminating says whether that check would accept them, so that only the rule in why refuses the case. Some rules cannot be isolated: no known scalar reaches the point the equation would need.",
     "signer_ed25519_seed": "2267f5ccdfc2d4cbf9a03c70bc6a76e0843ad4a0227373ab99380dbb58947305",
     "valid": [
       {
@@ -826,6 +852,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "3d501a5d8b67a030bde014035093f2b9aeac6ba039f15b41370982d1f23e8415edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010",
         "equation": "none",
+        "discriminating": "no: a lenient check refuses it too",
         "error": "auth"
       },
       {
@@ -834,6 +861,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "3d501a5d8b67a030bde014035093f2b9aeac6ba039f15b41370982d1f23e8415d15b761af29e41e12dd0d3d982ee4b8b4476262ff89ea7be255f902ca95cac1d",
         "equation": "cofactorless",
+        "discriminating": "yes",
         "error": "auth"
       },
       {
@@ -842,6 +870,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fb479b8299e4cbef20eeece7b9f2476bcce9ef4e625dc0e3b8202947938b58207",
         "equation": "cofactorless",
+        "discriminating": "yes",
         "error": "auth"
       },
       {
@@ -850,6 +879,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "0100000000000000000000000000000000000000000000000000000000000080ea6642123dd02c7d7ec48978cb55c0f6c8acdc32cb3fd0937a158afe40fadc09",
         "equation": "cofactorless",
+        "discriminating": "yes",
         "error": "auth"
       },
       {
@@ -858,6 +888,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fe48780bdd73b2f895733dc36a4f46c764476262ff89ea7be255f902ca95cac0d",
         "equation": "none",
+        "discriminating": "no: a lenient check refuses it too",
         "error": "auth"
       },
       {
@@ -866,14 +897,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "010000000000000000000000000000000000000000000000000000000000000068229ee6ef679bcee4580f061769f0890cdfb7e86ef33306f5fac4b6f17bdd00",
         "equation": "cofactorless",
-        "error": "auth"
-      },
-      {
-        "why": "R a point of order 8",
-        "public_key": "efa4dc8919ab95bf4c98346fdf0a46e034ad90327f8f5fbf68d4f1b4d1819f97",
-        "message": "66697865642074657374206d657373616765",
-        "signature": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037ab95003f2b8c03f633ec07334b16101b4ecc71a870de2092bb64a36792e58fc07",
-        "equation": "cofactored",
+        "discriminating": "yes",
         "error": "auth"
       },
       {
@@ -882,6 +906,70 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "acbf5cd6197c2f85f04cf7d6159f8ad35ec72af1db5e07d96c6d9a159f0720707983c1edf4dd73af96877e7f1e1e9a5a972ffef9590304bff58047eaa9b04802",
         "equation": "cofactored",
+        "discriminating": "only against a cofactored check",
+        "error": "auth"
+      },
+      {
+        "why": "R a point of order 8, torsion point 1 of 8",
+        "public_key": "efa4dc8919ab95bf4c98346fdf0a46e034ad90327f8f5fbf68d4f1b4d1819f97",
+        "message": "66697865642074657374206d657373616765",
+        "signature": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037ab95003f2b8c03f633ec07334b16101b4ecc71a870de2092bb64a36792e58fc07",
+        "equation": "cofactored",
+        "discriminating": "only against a cofactored check",
+        "error": "auth"
+      },
+      {
+        "why": "R a point of order 4, torsion point 2 of 8",
+        "public_key": "efa4dc8919ab95bf4c98346fdf0a46e034ad90327f8f5fbf68d4f1b4d1819f97",
+        "message": "66697865642074657374206d657373616765",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000080590a03ee8bc55c6ab609217d19f514588887ed2e8e9f2c8a6bd264c457258c08",
+        "equation": "cofactored",
+        "discriminating": "only against a cofactored check",
+        "error": "auth"
+      },
+      {
+        "why": "R a point of order 8, torsion point 3 of 8",
+        "public_key": "efa4dc8919ab95bf4c98346fdf0a46e034ad90327f8f5fbf68d4f1b4d1819f97",
+        "message": "66697865642074657374206d657373616765",
+        "signature": "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc0596abd281b217a541bedb8052108f18c667522f4632edd40f54800d3d6dec3e0e",
+        "equation": "cofactored",
+        "discriminating": "only against a cofactored check",
+        "error": "auth"
+      },
+      {
+        "why": "R a point of order 2, torsion point 4 of 8",
+        "public_key": "efa4dc8919ab95bf4c98346fdf0a46e034ad90327f8f5fbf68d4f1b4d1819f97",
+        "message": "66697865642074657374206d657373616765",
+        "signature": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fd4d86062adc329e02c6859b3fcb082ab01dd400956756c0dce9d189de6d3010e",
+        "equation": "cofactored",
+        "discriminating": "only against a cofactored check",
+        "error": "auth"
+      },
+      {
+        "why": "R a point of order 8, torsion point 5 of 8",
+        "public_key": "efa4dc8919ab95bf4c98346fdf0a46e034ad90327f8f5fbf68d4f1b4d1819f97",
+        "message": "66697865642074657374206d657373616765",
+        "signature": "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85c72621c373587f62983a85aae583a9badd1e64b06059257d3170a5c8aad41005",
+        "equation": "cofactored",
+        "discriminating": "only against a cofactored check",
+        "error": "auth"
+      },
+      {
+        "why": "R a point of order 4, torsion point 6 of 8",
+        "public_key": "efa4dc8919ab95bf4c98346fdf0a46e034ad90327f8f5fbf68d4f1b4d1819f97",
+        "message": "66697865642074657374206d657373616765",
+        "signature": "000000000000000000000000000000000000000000000000000000000000000072f0d4236cdaac09a9125b75fc57decb39cb0d433ee660f6333ffbf8255fb301",
+        "equation": "cofactored",
+        "discriminating": "only against a cofactored check",
+        "error": "auth"
+      },
+      {
+        "why": "R a point of order 8, torsion point 7 of 8",
+        "public_key": "efa4dc8919ab95bf4c98346fdf0a46e034ad90327f8f5fbf68d4f1b4d1819f97",
+        "message": "66697865642074657374206d657373616765",
+        "signature": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa23252035be927dc8ef37d2ab7691016969c28c25988858df21b5d6eac0163d0f",
+        "equation": "cofactored",
+        "discriminating": "only against a cofactored check",
         "error": "auth"
       },
       {
@@ -890,6 +978,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
         "equation": "cofactorless",
+        "discriminating": "yes",
         "error": "auth"
       },
       {
@@ -898,6 +987,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
         "equation": "cofactorless",
+        "discriminating": "yes",
         "error": "auth"
       },
       {
@@ -906,6 +996,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
         "equation": "none",
+        "discriminating": "no: a lenient check refuses it too",
         "error": "auth"
       },
       {
@@ -914,14 +1005,7 @@
         "message": "66697865642074657374206d657373616765",
         "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
         "equation": "cofactorless",
-        "error": "auth"
-      },
-      {
-        "why": "A a point of order 8",
-        "public_key": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
-        "message": "66697865642074657374206d6573736167652c206f726465722d3820412c2031",
-        "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
-        "equation": "cofactorless",
+        "discriminating": "yes",
         "error": "auth"
       },
       {
@@ -930,6 +1014,70 @@
         "message": "66697865642074657374206d6573736167652c206d697865642d6f7264657220412c2031",
         "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb3c349a8f41f7ffe58835a8336db3bd99394559886213848eeced8f2076695809",
         "equation": "cofactorless",
+        "discriminating": "yes",
+        "error": "auth"
+      },
+      {
+        "why": "A a point of order 8, torsion point 1 of 8",
+        "public_key": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "message": "66697865642074657374206d6573736167652c20746f7273696f6e204120312c2030",
+        "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
+        "equation": "cofactorless",
+        "discriminating": "yes",
+        "error": "auth"
+      },
+      {
+        "why": "A a point of order 4, torsion point 2 of 8",
+        "public_key": "0000000000000000000000000000000000000000000000000000000000000080",
+        "message": "66697865642074657374206d6573736167652c20746f7273696f6e204120322c2036",
+        "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
+        "equation": "cofactorless",
+        "discriminating": "yes",
+        "error": "auth"
+      },
+      {
+        "why": "A a point of order 8, torsion point 3 of 8",
+        "public_key": "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "message": "66697865642074657374206d6573736167652c20746f7273696f6e204120332c2030",
+        "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
+        "equation": "cofactorless",
+        "discriminating": "yes",
+        "error": "auth"
+      },
+      {
+        "why": "A a point of order 2, torsion point 4 of 8",
+        "public_key": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "message": "66697865642074657374206d6573736167652c20746f7273696f6e204120342c2037",
+        "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
+        "equation": "cofactorless",
+        "discriminating": "yes",
+        "error": "auth"
+      },
+      {
+        "why": "A a point of order 8, torsion point 5 of 8",
+        "public_key": "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+        "message": "66697865642074657374206d6573736167652c20746f7273696f6e204120352c2030",
+        "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
+        "equation": "cofactorless",
+        "discriminating": "yes",
+        "error": "auth"
+      },
+      {
+        "why": "A a point of order 4, torsion point 6 of 8",
+        "public_key": "0000000000000000000000000000000000000000000000000000000000000000",
+        "message": "66697865642074657374206d6573736167652c20746f7273696f6e204120362c203139",
+        "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
+        "equation": "cofactorless",
+        "discriminating": "yes",
+        "error": "auth"
+      },
+      {
+        "why": "A a point of order 8, torsion point 7 of 8",
+        "public_key": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+        "message": "66697865642074657374206d6573736167652c20746f7273696f6e204120372c2036",
+        "signature": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b",
+        "equation": "cofactorless",
+        "discriminating": "yes",
         "error": "auth"
       }
     ]
@@ -1075,6 +1223,48 @@
         "error": "replay",
         "at_seq": 1,
         "reason": "an Ed25519 public key is refused"
+      },
+      {
+        "why": "genesis key is a point of order 8, signature passes the cofactorless equation",
+        "catalog_id": "656c05e23831726e91f9f35d5649e88f",
+        "rows": [
+          {
+            "seq": 1,
+            "entry": "8650656c05e23831726e91f9f35d5649e88f01582000000000000000000000000000000000000000000000000000000000000000007818323032362d31322d31365432313a30303a30302e3030305a783467797834706270726a71776b6f7232623564646f62367375746e356761376c36636e6b7076657a74747037326f6975763434616181856767656e65736973582056969df88843f84eac76201216ffbbfa761ce0d76cc3af1d9988825d614786555820c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a676f776e657220378185505e93c555fe367b0ea218eb7c823ef7ad54000000000000000000000000000000000000000169726563697069656e74783467797834706270726a71776b6f7232623564646f62367375746e356761376c36636e6b7076657a74747037326f697576343461615850e20dc411a10844f0b010bf104c011fb84ac727db7ea3e51bcc4ac1d68f85ec2cb9d8f5b5ca6238a9b7eea173f003e19f24fe27270e8bd881c66693bbbf92885c641d731178607c9399bae7a386e3ecba",
+            "sig": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b"
+          }
+        ],
+        "error": "replay",
+        "at_seq": 1,
+        "reason": "an Ed25519 public key is refused"
+      },
+      {
+        "why": "genesis key is the identity encoded as y = p + 1, non-canonical and small order",
+        "catalog_id": "656c05e23831726e91f9f35d5649e88f",
+        "rows": [
+          {
+            "seq": 1,
+            "entry": "8650656c05e23831726e91f9f35d5649e88f01582000000000000000000000000000000000000000000000000000000000000000007818323032362d31322d31365432313a30303a30302e3030305a7834713377337a6864796b72717570746176376371693268766573697369686a6d6f75657473787774366f767268786e336a3234326181856767656e65736973582056969df88843f84eac76201216ffbbfa761ce0d76cc3af1d9988825d614786555820eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f676f776e657220308185505e93c555fe367b0ea218eb7c823ef7ad54000000000000000000000000000000000000000169726563697069656e747834713377337a6864796b72717570746176376371693268766573697369686a6d6f75657473787774366f767268786e336a323432615850e20dc411a10844f0b010bf104c011fb84ac727db7ea3e51bcc4ac1d68f85ec2c70cca22b2e018bf0952db0b94c96565d76c8a1d97a9aff0a58f07dfdd492cf2ac26c3649b971ff11390015de66a4a834",
+            "sig": "64f829afb7da0c13d3151d7f3424eb64648c70ba84910ca798fa572cade7b8bb5b09bce117628bc052b65e700b4eb44ac449274c4496b6b341c2e4f609ef970b"
+          }
+        ],
+        "error": "replay",
+        "at_seq": 1,
+        "reason": "an Ed25519 public key is refused"
+      },
+      {
+        "why": "genesis recovery wrap has m = 65535 KiB, below the section 7.2 bound",
+        "catalog_id": "656c05e23831726e91f9f35d5649e88f",
+        "rows": [
+          {
+            "seq": 1,
+            "entry": "8650656c05e23831726e91f9f35d5649e88f01582000000000000000000000000000000000000000000000000000000000000000007818323032362d31322d31365432313a30303a30302e3030305a7834787067723275726535727578646d6b68363366687668323567733574376d7033713437786d6a74356e32656b70357137697a787181856767656e65736973582056969df88843f84eac76201216ffbbfa761ce0d76cc3af1d9988825d614786555820c656baf6ee10065aee7bb3b7a0374e6766800253be25ac93630c48590cd348c8656f776e65728285505e93c555fe367b0ea218eb7c823ef7ad54000000000000000000000000000000000000000169726563697069656e747834787067723275726535727578646d6b68363366687668323567733574376d7033713437786d6a74356e32656b70357137697a78715850e20dc411a10844f0b010bf104c011fb84ac727db7ea3e51bcc4ac1d68f85ec2c25d190bd145274795b7ade175702aa0be311fbf1bbd46b06c626f921f870b5c59e4f7661414d31a298966a415ebaa3f285508615478e00ab758399f756515c737def540000000000000000000000000000000000000001687265636f766572798450854221627dc17fbdb3ab01b82fc0a51f19ffff03015852454e56430200000000186af5a85f815a53568ec04e7a8ca87393ee6d5a124d42a65993d14cee073ce7f7c0349d44086992451e3e6a020728f25b87f19601a8edff01feff7f59e8018e8bf1ae7c1f3a9ee3c2",
+            "sig": "fc748f45fd2dfb0cb14fb1068a985e379c0818ef0509c1d4bb4f74876e7af332d0d00c8a4e18b5ecea76f8ba9fe25e530e86f8d4d26cac50beb01b08d36ae401"
+          }
+        ],
+        "error": "replay",
+        "at_seq": 1,
+        "reason": "password wrap cost is out of bounds"
       }
     ]
   }

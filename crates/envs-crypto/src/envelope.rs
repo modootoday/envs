@@ -88,6 +88,21 @@ pub(crate) fn seal_with_nonce(
     header.extend_from_slice(&key_epoch.to_be_bytes());
     header.push(24);
     header.extend_from_slice(nonce);
+    seal_under_header(key, header, nonce, plaintext, context)
+}
+
+/// Seals under the given header bytes, which the tag authenticates as they stand. Only
+/// [`seal_with_nonce`] and the "test-vectors" feature call it.
+///
+/// # Errors
+/// When the AEAD refuses the input, which happens only for absurd lengths.
+pub(crate) fn seal_under_header(
+    key: &Key32,
+    mut header: Vec<u8>,
+    nonce: &[u8; NONCE_V5],
+    plaintext: &[u8],
+    context: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     let cipher = XChaCha20Poly1305::new_from_slice(key.expose())
         .map_err(|_| CryptoError::Format("key length"))?;
     let body = cipher

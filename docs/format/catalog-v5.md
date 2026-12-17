@@ -73,7 +73,7 @@ Hidden without a key: secret names, values, version labels, origins and alias na
 | `HKDF(ikm, info)` | HKDF-SHA256 (RFC 5869), empty salt, 32-byte output |
 | `MAC` | HMAC-SHA256 |
 | `HPKE` | RFC 9180 base mode: KEM 0x0020 DHKEM(X25519, HKDF-SHA256), KDF 0x0001, AEAD 0x0003 |
-| `SIG` | Ed25519 (RFC 8032). Verification is strict: reject `S >= L`, a non-canonical encoding of `R` or `A`, and a small-order `R` or `A`, then check the cofactorless equation `[S]B = R + [k]A` |
+| `SIG` | Ed25519 (RFC 8032). Verification is strict: reject `S >= L`, a non-canonical encoding of `R` or `A`, a small-order `R` or `A`, and an `A` outside the prime-order subgroup (`[L]A` is not the identity point), then check the cofactorless equation `[S]B = R + [k]A` |
 | `PWKDF` | Argon2id (RFC 9106), version 0x13, 32-byte output |
 | `RAND(n)` | `n` bytes from the operating system CSPRNG |
 
@@ -88,7 +88,9 @@ Hidden without a key: secret names, values, version labels, origins and alias na
   envelope, HPKE wrap (with a fixed ephemeral key), password wrap, padding and `normalise`. It
   also holds negative cases: `S >= L`, non-canonical `R` and `A`, small-order and mixed-order
   `R` and `A`, non-deterministic CBOR, and invalid times. An implementation MUST reproduce
-  every positive case and refuse every negative one.
+  every positive case and refuse every negative one. Refusal is normative; the fields that
+  name the error, reason or lenient equation are informative and record what the reference
+  implementation reports.
 - Ids are UUIDv7, 16 bytes, with the version and variant bits of RFC 9562.
 - Times are text matching `YYYY-MM-DDTHH:MM:SS.sssZ` exactly (RFC 3339, UTC, milliseconds),
   for example `2026-12-16T21:00:00.000Z`. The year is `0001` or later, the date MUST exist in the

@@ -77,16 +77,21 @@ pub fn envelope_generate() -> Json {
         &dek_ctx,
     )
     .unwrap();
-    let edit = |at: usize, value: u8| {
+    let flip = |at: usize| {
         let mut out = base.clone();
-        out[at] = value;
+        out[at] ^= 1;
         out
     };
-    let flip = |at: usize| edit(at, base[at] ^ 1);
-    let mut short_nonce = base[..9].to_vec();
-    short_nonce.push(12);
-    short_nonce.extend_from_slice(&base[10..22]);
-    short_nonce.extend_from_slice(&base[34..]);
+    let nonce = take("nonce/set-dek");
+    let sealed_under = |magic: &[u8; 4], format: u8, nonce_len: u8| {
+        let mut header = magic.to_vec();
+        header.push(format);
+        header.extend_from_slice(&1u32.to_be_bytes());
+        header.push(nonce_len);
+        header.extend_from_slice(&nonce);
+        fixed::envelope_with_header(&rk, &header, &nonce, key("dek/app/1").expose(), &dek_ctx)
+            .unwrap()
+    };
     let mut other_ctx = dek_ctx.clone();
     *other_ctx.last_mut().unwrap() ^= 1;
     let invalid = vec![
@@ -94,10 +99,30 @@ pub fn envelope_generate() -> Json {
         open_refusal("ciphertext altered", &rk, &flip(40), &dek_ctx),
         open_refusal("key_epoch in the header altered", &rk, &flip(8), &dek_ctx),
         open_refusal("nonce altered", &rk, &flip(20), &dek_ctx),
-        open_refusal("format byte 1", &rk, &edit(4, 1), &dek_ctx),
-        open_refusal("format byte 3", &rk, &edit(4, 3), &dek_ctx),
-        open_refusal("nonce length 12", &rk, &short_nonce, &dek_ctx),
-        open_refusal("magic is not ENVC", &rk, &edit(3, b'D'), &dek_ctx),
+        open_refusal(
+            "format byte 1, tag valid over that header",
+            &rk,
+            &sealed_under(b"ENVC", 1, 24),
+            &dek_ctx,
+        ),
+        open_refusal(
+            "format byte 3, tag valid over that header",
+            &rk,
+            &sealed_under(b"ENVC", 3, 24),
+            &dek_ctx,
+        ),
+        open_refusal(
+            "nonce length byte 12 before the 24 nonce bytes, tag valid over that header",
+            &rk,
+            &sealed_under(b"ENVC", 2, 12),
+            &dek_ctx,
+        ),
+        open_refusal(
+            "magic ENVD, tag valid over that header",
+            &rk,
+            &sealed_under(b"ENVD", 2, 24),
+            &dek_ctx,
+        ),
         open_refusal("other context", &rk, &base, &other_ctx),
         open_refusal("other key", &key("root key/2"), &base, &dek_ctx),
         open_refusal(
@@ -166,7 +191,7 @@ fn recipient_case(i: &RecipientInput) -> Json {
         ("info", hex(&info)),
         ("key", hex(i.key.expose())),
         ("ikm_e", hex(&i.ikm_e)),
-        ("sk_e", hex(&sk_e.to_bytes())),
+        ("sk_e_clamped", hex(&sk_e.to_bytes())),
         ("enc", hex(&wrapped[..32])),
         ("wrapped", hex(&wrapped)),
     ])
@@ -191,6 +216,11 @@ fn wrap_seal_refusal(why: &str, public: &[u8; 32]) -> Json {
         ("error", s(crypto_class(&e))),
     ])
 }
+
+const RECIPIENT_NOTE: &str = concat!(
+    "sk_e_clamped is SerializePrivateKey(skE) of RFC 9180 section 7.1.2, the clamped scalar, ",
+    "unlike the skEm listings of RFC 9180 Appendix A; enc is its public key.",
+);
 
 pub fn recipient_generate() -> Json {
     let owner = identity("owner");
@@ -242,23 +272,39 @@ pub fn recipient_generate() -> Json {
     ];
     let mut high_bit = public;
     high_bit[31] |= 0x80;
-    let mut p = [0xff; 32];
-    p[0] = 0xed;
-    p[31] = 0x7f;
+    let p_plus = |k: u8| {
+        let mut out = [0xff; 32];
+        out[0] = 0xed + k;
+        out[31] = 0x7f;
+        out
+    };
+    let mut p_minus_one = p_plus(0);
+    p_minus_one[0] = 0xec;
     let mut one = [0u8; 32];
     one[0] = 1;
-    let order_eight: [u8; 32] =
-        crate::fixture::unhex("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800")
-            .try_into()
-            .unwrap();
+    let u = |text: &str| -> [u8; 32] { crate::fixture::unhex(text).try_into().unwrap() };
     let seal_refused = vec![
         wrap_seal_refusal("u = 0, small order", &[0; 32]),
         wrap_seal_refusal("u = 1, small order", &one),
-        wrap_seal_refusal("a point of order 8", &order_eight),
-        wrap_seal_refusal("u = p, not canonical", &p),
-        wrap_seal_refusal("bit 255 set", &high_bit),
+        wrap_seal_refusal("u = p - 1, small order", &p_minus_one),
+        wrap_seal_refusal(
+            "a point of order 8, the first",
+            &u("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"),
+        ),
+        wrap_seal_refusal(
+            "a point of order 8, the second",
+            &u("5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157"),
+        ),
+        wrap_seal_refusal("u = p, not canonical and 0 mod p", &p_plus(0)),
+        wrap_seal_refusal("u = p + 1, not canonical and 1 mod p", &p_plus(1)),
+        wrap_seal_refusal(
+            "u = p + 9, not canonical, the base point mod p, not of small order",
+            &p_plus(9),
+        ),
+        wrap_seal_refusal("bit 255 set on a valid key", &high_bit),
     ];
     obj([
+        ("note", s(RECIPIENT_NOTE)),
         ("valid", Json::Array(valid)),
         ("open_refused", Json::Array(open_refused)),
         ("seal_refused", Json::Array(seal_refused)),
@@ -350,28 +396,38 @@ fn password_case(i: &PasswordInput) -> Json {
     ])
 }
 
-fn password_refusal(
-    why: &str,
+struct PasswordRefusal<'a> {
+    why: &'a str,
     method: Method,
-    input: &[u8],
-    salt: &[u8; 16],
+    input: &'a [u8],
+    salt: &'a [u8; 16],
     cost: Argon2Cost,
-    wrapped: &[u8],
-    ctx: &[u8],
-) -> Json {
-    let e = recovery::open(input, salt, cost, wrapped, ctx).expect_err(why);
-    obj([
-        ("why", s(why)),
-        ("method", s(method.name())),
-        ("pwkdf_input", hex(input)),
-        ("salt", hex(salt)),
-        ("m", n(cost.m_kib)),
-        ("t", n(cost.t)),
-        ("p", n(cost.p)),
-        ("context", hex(ctx)),
-        ("wrapped", hex(wrapped)),
-        ("error", s(crypto_class(&e))),
-    ])
+    wrapped: &'a [u8],
+    ctx: &'a [u8],
+}
+
+/// A refused case; with an unbounded key it also proves a reader that skips the bound check
+/// would open the wrap, so only that check refuses it.
+fn password_refusal(c: &PasswordRefusal, unbounded_key: Option<&Key32>) -> Json {
+    let e = recovery::open(c.input, c.salt, c.cost, c.wrapped, c.ctx).expect_err(c.why);
+    let mut fields = vec![
+        ("why".to_owned(), s(c.why)),
+        ("method".to_owned(), s(c.method.name())),
+        ("pwkdf_input".to_owned(), hex(c.input)),
+        ("salt".to_owned(), hex(c.salt)),
+        ("m".to_owned(), n(c.cost.m_kib)),
+        ("t".to_owned(), n(c.cost.t)),
+        ("p".to_owned(), n(c.cost.p)),
+        ("context".to_owned(), hex(c.ctx)),
+        ("wrapped".to_owned(), hex(c.wrapped)),
+    ];
+    if let Some(k) = unbounded_key {
+        let (epoch, _) = envelope::open(k, c.wrapped, c.ctx).unwrap();
+        assert_eq!(epoch, 0);
+        fields.push(("wrap_key_without_bounds".to_owned(), hex(k.expose())));
+    }
+    fields.push(("error".to_owned(), s(crypto_class(&e))));
+    Json::Object(fields)
 }
 
 fn method_named(name: &str) -> Method {
@@ -389,6 +445,11 @@ fn cost_of(c: &Json) -> Argon2Cost {
         p: u32_of(c.get("p")),
     }
 }
+
+const PASSWORD_NOTE: &str = concat!(
+    "Cases with wrap_key_without_bounds were sealed under their out-of-bounds cost, so a reader ",
+    "that skips the section 7.2 bounds would open them; the others carry the valid wrap.",
+);
 
 pub fn password_generate() -> Json {
     let recovery_in = PasswordInput {
@@ -416,32 +477,72 @@ pub fn password_generate() -> Json {
     let valid = vec![password_case(&recovery_in), password_case(&passphrase_in)];
     let r = &recovery_in;
     let input = pwkdf_input(r.method, &r.typed);
-    let ctx = recovery::wrap_context(
-        &r.catalog_id,
-        &r.target,
-        &r.wrap_id,
-        r.method,
-        &r.salt,
-        r.cost,
-    );
-    let wrapped = bytes_of(valid[0].get("wrapped"));
+    let ctx_at = |cost: Argon2Cost| {
+        recovery::wrap_context(
+            &r.catalog_id,
+            &r.target,
+            &r.wrap_id,
+            r.method,
+            &r.salt,
+            cost,
+        )
+    };
+    let valid_wrapped = bytes_of(valid[0].get("wrapped"));
     let with = |m_kib: u32, t: u32, p: u32| Argon2Cost { m_kib, t, p };
-    let refuse = |why: &str, input: &[u8], cost: Argon2Cost| {
-        password_refusal(why, r.method, input, &r.salt, cost, &wrapped, &ctx)
+    let unsealed = |why: &str, input: &[u8], cost: Argon2Cost| {
+        let ctx = ctx_at(cost);
+        let case = PasswordRefusal {
+            why,
+            method: r.method,
+            input,
+            salt: &r.salt,
+            cost,
+            wrapped: &valid_wrapped,
+            ctx: &ctx,
+        };
+        password_refusal(&case, None)
+    };
+    let sealed = |why: &str, cost: Argon2Cost| {
+        let ctx = ctx_at(cost);
+        let k = fixed::argon2id_unbounded(&input, &r.salt, cost).unwrap();
+        let wrapped = fixed::envelope_with_nonce(&k, 0, &r.nonce, r.key.expose(), &ctx).unwrap();
+        let case = PasswordRefusal {
+            why,
+            method: r.method,
+            input: &input,
+            salt: &r.salt,
+            cost,
+            wrapped: &wrapped,
+            ctx: &ctx,
+        };
+        password_refusal(&case, Some(&k))
     };
     let mut wrong = input.clone();
     assert_eq!(wrong[0], b'8');
     wrong[0] = b'9';
     let invalid = vec![
-        refuse("m below 65536 KiB", &input, with(65_535, 3, 1)),
-        refuse("m above 1048576 KiB", &input, with(1_048_577, 3, 1)),
-        refuse("t below 3", &input, with(65_536, 2, 1)),
-        refuse("t above 16", &input, with(65_536, 17, 1)),
-        refuse("p of 0", &input, with(65_536, 3, 0)),
-        refuse("p above 4", &input, with(65_536, 3, 5)),
-        refuse("another recovery code", &wrong, r.cost),
+        sealed("m below 65536 KiB, sealed at m = 65535", with(65_535, 3, 1)),
+        sealed("t below 3, sealed at t = 2", with(65_536, 2, 1)),
+        sealed("p above 4, sealed at p = 5", with(65_536, 3, 5)),
+        unsealed(
+            "m above 1048576 KiB, not sealed at that cost",
+            &input,
+            with(1_048_577, 3, 1),
+        ),
+        unsealed(
+            "t above 16, not sealed at that cost",
+            &input,
+            with(65_536, 17, 1),
+        ),
+        unsealed(
+            "p of 0, which Argon2id cannot compute",
+            &input,
+            with(65_536, 3, 0),
+        ),
+        unsealed("another recovery code", &wrong, r.cost),
     ];
     obj([
+        ("note", s(PASSWORD_NOTE)),
         ("valid", Json::Array(valid)),
         ("invalid", Json::Array(invalid)),
     ])
@@ -472,15 +573,21 @@ pub fn password_check(section: &Json) {
         assert_eq!(opened.expose(), input.key.expose());
     }
     for c in section.get("invalid").list() {
-        let got = password_refusal(
-            c.get("why").str(),
-            method_named(c.get("method").str()),
-            &bytes_of(c.get("pwkdf_input")),
-            &array_of(c.get("salt")),
-            cost_of(c),
-            &bytes_of(c.get("wrapped")),
-            &bytes_of(c.get("context")),
-        );
-        assert_eq!(got, *c);
+        let input = bytes_of(c.get("pwkdf_input"));
+        let salt = array_of(c.get("salt"));
+        let cost = cost_of(c);
+        let unbounded = c
+            .has("wrap_key_without_bounds")
+            .then(|| fixed::argon2id_unbounded(&input, &salt, cost).unwrap());
+        let case = PasswordRefusal {
+            why: c.get("why").str(),
+            method: method_named(c.get("method").str()),
+            input: &input,
+            salt: &salt,
+            cost,
+            wrapped: &bytes_of(c.get("wrapped")),
+            ctx: &bytes_of(c.get("context")),
+        };
+        assert_eq!(password_refusal(&case, unbounded.as_ref()), *c);
     }
 }

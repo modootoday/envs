@@ -48,6 +48,15 @@ fn equation(a: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> &'static str {
     }
 }
 
+/// Whether a lenient check would accept the bytes, so that only the strict rule refuses them.
+fn discriminating(lenient: &str) -> &'static str {
+    match lenient {
+        "cofactorless" => "yes",
+        "cofactored" => "only against a cofactored check",
+        _ => "no: a lenient check refuses it too",
+    }
+}
+
 fn sig_case(why: Option<&str>, a: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Json {
     let mut fields = Vec::new();
     if let Some(why) = why {
@@ -56,7 +65,11 @@ fn sig_case(why: Option<&str>, a: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Json
     fields.push(("public_key".to_owned(), hex(a)));
     fields.push(("message".to_owned(), hex(msg)));
     fields.push(("signature".to_owned(), hex(sig)));
-    fields.push(("equation".to_owned(), s(equation(a, msg, sig))));
+    let lenient = equation(a, msg, sig);
+    fields.push(("equation".to_owned(), s(lenient)));
+    if why.is_some() {
+        fields.push(("discriminating".to_owned(), s(discriminating(lenient))));
+    }
     match (why, verify(a, msg, sig)) {
         (None, Ok(())) => {}
         (None, Err(e)) => panic!("the valid signature was refused: {e}"),
@@ -180,8 +193,36 @@ fn negative_zero() -> [u8; 32] {
     e
 }
 
-fn order_eight() -> [u8; 32] {
-    EIGHT_TORSION[1].compress().to_bytes()
+/// The seven torsion points other than the identity, with their orders (2, 4 or 8).
+fn torsion() -> Vec<(usize, u32, [u8; 32])> {
+    (1..8)
+        .map(|i| {
+            let t = EIGHT_TORSION[i];
+            let order = [2u32, 4, 8]
+                .into_iter()
+                .find(|&n| (Scalar::from(n) * t).is_identity())
+                .unwrap();
+            (i, order, t.compress().to_bytes())
+        })
+        .collect()
+}
+
+/// The identity encoded as y = p + 1: non-canonical and small order at once.
+pub fn identity_as_p_plus_one() -> [u8; 32] {
+    y_plus_p(1)
+}
+
+/// Signs with S = r and R = [r]B for a fixed r and no secret key, so the cofactorless equation
+/// holds exactly when [k]A is the identity.
+pub fn sign_without_key(a_enc: &[u8; 32], msg: &[u8]) -> [u8; 64] {
+    let r = Scalar::from_bytes_mod_order(seed("ed25519/r"));
+    let r_enc = EdwardsPoint::mul_base(&r).compress().to_bytes();
+    sign_raw(r, r_enc, Scalar::ZERO, a_enc, msg)
+}
+
+/// A torsion point of order 8, the one the mixed-order cases add.
+pub fn order_eight() -> EdwardsPoint {
+    EIGHT_TORSION[1]
 }
 
 fn s_cases(m: &Material) -> Vec<Json> {
@@ -204,7 +245,7 @@ fn r_cases(m: &Material) -> Vec<Json> {
     let case = |why: &str, sig: &[u8; 64]| sig_case(Some(why), &m.a_enc, &m.msg, sig);
     let mut odd_r = m.good;
     odd_r[..32].copy_from_slice(&y_plus_p(plain_small_y()));
-    let mixed_r = (EdwardsPoint::mul_base(&m.r) + EIGHT_TORSION[1])
+    let mixed_r = (EdwardsPoint::mul_base(&m.r) + order_eight())
         .compress()
         .to_bytes();
     vec![
@@ -218,12 +259,19 @@ fn r_cases(m: &Material) -> Vec<Json> {
         ),
         case("R encoded as y + p, a point not of small order", &odd_r),
         case("R the identity, small order", &k_only(identity_enc())),
-        case("R a point of order 8", &k_only(order_eight())),
         case(
             "R mixed order: [r]B plus a point of order 8",
             &sign_raw(m.r, mixed_r, m.a, &m.a_enc, &m.msg),
         ),
     ]
+    .into_iter()
+    .chain(torsion().into_iter().map(|(i, order, enc)| {
+        case(
+            &format!("R a point of order {order}, torsion point {i} of 8"),
+            &k_only(enc),
+        )
+    }))
+    .collect()
 }
 
 /// A cases sign with S = r, so a lenient check passes whenever [k]A is the identity.
@@ -232,9 +280,8 @@ fn a_cases(m: &Material) -> Vec<Json> {
         let sig = sign_raw(m.r, m.r_enc, Scalar::ZERO, &a_bytes, msg);
         (a_bytes, msg.to_vec(), sig)
     };
-    let small = message_killing_torsion("order-8 A", &m.r_enc, &order_eight());
     let point_a = EdwardsPoint::mul_base(&m.a);
-    let mixed_a = (point_a + EIGHT_TORSION[1]).compress().to_bytes();
+    let mixed_a = (point_a + order_eight()).compress().to_bytes();
     let mixed_msg = message_killing_torsion("mixed-order A", &m.r_enc, &mixed_a);
     let mixed = (
         mixed_a,
@@ -243,28 +290,44 @@ fn a_cases(m: &Material) -> Vec<Json> {
     );
     [
         (
-            "A encoded as y = p + 1 (the identity)",
+            "A encoded as y = p + 1 (the identity)".to_owned(),
             r_only(y_plus_p(1), &m.msg),
         ),
         (
-            "A encoded as x = 0 with the sign bit set",
+            "A encoded as x = 0 with the sign bit set".to_owned(),
             r_only(negative_zero(), &m.msg),
         ),
         (
-            "A encoded as y + p, a point not of small order",
+            "A encoded as y + p, a point not of small order".to_owned(),
             r_only(y_plus_p(plain_small_y()), &m.msg),
         ),
         (
-            "A the identity, small order",
+            "A the identity, small order".to_owned(),
             r_only(identity_enc(), &m.msg),
         ),
-        ("A a point of order 8", r_only(order_eight(), &small)),
-        ("A mixed order: a valid key plus a point of order 8", mixed),
+        (
+            "A mixed order: a valid key plus a point of order 8".to_owned(),
+            mixed,
+        ),
     ]
-    .iter()
-    .map(|(why, (a, msg, sig))| sig_case(Some(*why), a, msg, sig))
+    .into_iter()
+    .chain(torsion().into_iter().map(|(i, order, enc)| {
+        let msg = message_killing_torsion(&format!("torsion A {i}"), &m.r_enc, &enc);
+        (
+            format!("A a point of order {order}, torsion point {i} of 8"),
+            r_only(enc, &msg),
+        )
+    }))
+    .map(|(why, (a, msg, sig))| sig_case(Some(&why), &a, &msg, &sig))
     .collect()
 }
+
+const NOTE: &str = concat!(
+    "equation is what a lenient check says of the same bytes: encodings decoded leniently, S ",
+    "reduced mod L, no key checks. discriminating says whether that check would accept them, ",
+    "so that only the rule in why refuses the case. Some rules cannot be isolated: no known ",
+    "scalar reaches the point the equation would need.",
+);
 
 pub fn generate() -> Json {
     let m = material();
@@ -272,6 +335,7 @@ pub fn generate() -> Json {
     invalid.extend(r_cases(&m));
     invalid.extend(a_cases(&m));
     obj([
+        ("note", s(NOTE)),
         ("signer_ed25519_seed", hex(&m.seed)),
         (
             "valid",

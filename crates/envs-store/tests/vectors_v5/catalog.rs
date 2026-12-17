@@ -3,9 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use curve25519_dalek::constants::EIGHT_TORSION;
 use curve25519_dalek::edwards::CompressedEdwardsY;
-use envs_core::op::{Entry, Op, RecipientWrap, Wrap, decode_entry, encode_entry};
+use envs_core::op::{
+    Entry, Op, PasswordKind, PasswordWrap, RecipientWrap, Wrap, decode_entry, encode_entry,
+};
 use envs_crypto::identity::{Identity, fingerprint, verify};
 use envs_crypto::kdf::sha256;
 use envs_crypto::v5::{self, SetEpoch, Use};
@@ -305,33 +306,63 @@ fn resigned(r: &LogRow, signer: &Identity, edit: impl FnOnce(&mut Vec<u8>)) -> L
     }
 }
 
-/// A genesis whose Ed25519 key is a valid key plus a point of order 8, signed so the
-/// cofactorless equation holds: only the prime-order key check can refuse it.
-fn mixed_order_genesis(built: &Built) -> LogRow {
-    let owner = identity("owner");
-    let torsion = EIGHT_TORSION[1];
-    let point = CompressedEdwardsY(owner.identity.ed25519_public())
-        .decompress()
-        .unwrap();
-    let mixed = (point + torsion).compress().to_bytes();
-    let x25519 = owner.identity.x25519_public();
+/// A genesis with the given Ed25519 key, its label varied until the signature passes the
+/// cofactorless equation: only the key checks of section 4 can refuse it.
+fn lenient_genesis(built: &Built, ed25519: [u8; 32], sign: impl Fn(&[u8]) -> [u8; 64]) -> LogRow {
+    let x25519 = identity("owner").identity.x25519_public();
     (0u32..256)
         .map(|i| {
-            let entry = encode_entry(&genesis(&built.cat, x25519, mixed, &format!("owner {i}")));
-            let sig = crate::ed25519::sign_with_seed(
-                &owner.ed25519_seed,
-                &mixed,
-                &v5::entry_message(&entry),
-            );
+            let entry = encode_entry(&genesis(&built.cat, x25519, ed25519, &format!("owner {i}")));
+            let sig = sign(&v5::entry_message(&entry));
             LogRow { seq: 1, entry, sig }
         })
         .find(|r| {
-            crate::ed25519::lenient_cofactorless(&mixed, &v5::entry_message(&r.entry), &r.sig)
+            crate::ed25519::lenient_cofactorless(&ed25519, &v5::entry_message(&r.entry), &r.sig)
         })
         .unwrap()
 }
 
-pub fn catalog_generate() -> Json {
+/// A valid key plus a point of order 8, signed with the owner's seed over that encoding.
+fn mixed_order_genesis(built: &Built) -> LogRow {
+    let owner = identity("owner");
+    let point = CompressedEdwardsY(owner.identity.ed25519_public())
+        .decompress()
+        .unwrap();
+    let mixed = (point + crate::ed25519::order_eight())
+        .compress()
+        .to_bytes();
+    lenient_genesis(built, mixed, |msg| {
+        crate::ed25519::sign_with_seed(&owner.ed25519_seed, &mixed, msg)
+    })
+}
+
+fn keyless_genesis(built: &Built, ed25519: [u8; 32]) -> LogRow {
+    lenient_genesis(built, ed25519, |msg| {
+        crate::ed25519::sign_without_key(&ed25519, msg)
+    })
+}
+
+/// The genesis with a recovery root wrap taken from a refused password-wrap case, so replay
+/// meets a cost outside the bounds; the wrap opens under that cost, which replay never tries.
+fn low_cost_genesis(built: &Built, refused: &Json) -> LogRow {
+    let mut entry = decode_entry(&built.rows[0].entry).unwrap();
+    let Op::Genesis { root_wraps, .. } = &mut entry.ops[0] else {
+        panic!("seq 1 is a genesis");
+    };
+    root_wraps.push(Wrap::Password(PasswordWrap {
+        wrap_id: uuid("wrap/root/recovery"),
+        target: root_target(1),
+        kind: PasswordKind::Recovery,
+        salt: array_of(refused.get("salt")),
+        m: refused.get("m").num(),
+        t: refused.get("t").num(),
+        p: refused.get("p").num(),
+        wrapped: bytes_of(refused.get("wrapped")),
+    }));
+    row(&entry, &built.owner)
+}
+
+pub fn catalog_generate(password_wrap: &Json) -> Json {
     let built = build();
     let valid = replay_and_read(&built);
     let [row1, row2] = [built.rows[0].clone(), built.rows[1].clone()];
@@ -349,6 +380,13 @@ pub fn catalog_generate() -> Json {
     let mut trailing = row2.clone();
     trailing.entry.push(0x00);
     let trailing = resigned(&trailing, owner, |_| {});
+    let low_memory = password_wrap
+        .get("invalid")
+        .list()
+        .iter()
+        .find(|c| c.get("m").num() == 65_535)
+        .unwrap();
+    let order_eight = crate::ed25519::order_eight().compress().to_bytes();
     let invalid = vec![
         refusal(
             "genesis seq 1 encoded in two bytes",
@@ -374,6 +412,24 @@ pub fn catalog_generate() -> Json {
             "genesis key is mixed order, signature passes the cofactorless equation",
             &built.cat,
             &[mixed_order_genesis(&built)],
+        ),
+        refusal(
+            "genesis key is a point of order 8, signature passes the cofactorless equation",
+            &built.cat,
+            &[keyless_genesis(&built, order_eight)],
+        ),
+        refusal(
+            "genesis key is the identity encoded as y = p + 1, non-canonical and small order",
+            &built.cat,
+            &[keyless_genesis(
+                &built,
+                crate::ed25519::identity_as_p_plus_one(),
+            )],
+        ),
+        refusal(
+            "genesis recovery wrap has m = 65535 KiB, below the section 7.2 bound",
+            &built.cat,
+            &[low_cost_genesis(&built, low_memory)],
         ),
     ];
     obj([("valid", valid), ("invalid", Json::Array(invalid))])
