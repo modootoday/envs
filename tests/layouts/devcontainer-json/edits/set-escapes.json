@@ -1,0 +1,15 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it",
+ "derived": "reference-harness",
+ "values": [
+  [
+   "A",
+   "say \"hi\" \\ /\n\t\r\b\f\u0001\u001f"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ]
+}

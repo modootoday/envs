@@ -1,0 +1,1 @@
+{"containerEnv": {"A": "${localEnv:HOME}", "B": "${localEnv:X:d}/${containerEnv:PATH}"}}

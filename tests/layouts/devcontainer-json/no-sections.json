@@ -1,0 +1,10 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "no entries",
+ "ok": true,
+ "values": [],
+ "findings": [],
+ "verified": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it"
+}

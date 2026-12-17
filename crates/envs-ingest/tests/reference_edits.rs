@@ -17,7 +17,7 @@ enum Op {
     Remove(&'static str),
 }
 
-const SCENARIOS: [(&str, &str, Op); 16] = [
+static SCENARIOS: [(&str, &str, Op); 16] = [
     ("set-bare", "# head\nA=old\nB=2\n", Op::Set("A", "new")),
     ("set-single", "A='old' # keep\nB=2\n", Op::Set("A", "new")),
     ("set-double", "export A=\"old\"\nB=2\n", Op::Set("A", "new")),
@@ -37,7 +37,7 @@ const SCENARIOS: [(&str, &str, Op); 16] = [
 ];
 
 /// Shapes only the strict dialects read in their own way: joined parts and repeated quotes.
-const STRICT_SCENARIOS: [(&str, &str, Op); 3] = [
+static STRICT_SCENARIOS: [(&str, &str, Op); 3] = [
     ("set-joined", "A='a'b\nB=2\n", Op::Set("A", "new")),
     (
         "set-joined-quotes",
@@ -51,12 +51,202 @@ const STRICT_SCENARIOS: [(&str, &str, Op); 3] = [
     ),
 ];
 
-const STRICT: [Dialect; 4] = [
+/// The envrc-literal dialect takes export lines only, so its scenarios are its own.
+static ENVRC_SCENARIOS: [(&str, &str, Op); 17] = [
+    (
+        "set-bare",
+        "# head\nexport A=old\nexport B=2\n",
+        Op::Set("A", "new"),
+    ),
+    (
+        "set-single",
+        "export A='old' # keep\nexport B=2\n",
+        Op::Set("A", "new"),
+    ),
+    (
+        "set-quote",
+        "export A=plain\nexport B=2\n",
+        Op::Set("A", "it's"),
+    ),
+    (
+        "set-space",
+        "export A=plain\nexport B=2\n",
+        Op::Set("A", "two words"),
+    ),
+    (
+        "set-newline",
+        "export A='x'\nexport B=2\n",
+        Op::Set("A", "l1\nl2"),
+    ),
+    ("set-empty", "export A=full\nexport B=2\n", Op::Set("A", "")),
+    (
+        "set-shell-text",
+        "export A=plain\nexport B=2\n",
+        Op::Set("A", "$HOME `id` \\ * ~ ;"),
+    ),
+    (
+        "set-duplicate",
+        "export A=1\nexport B=2\nexport A=3\n",
+        Op::Set("A", "4"),
+    ),
+    (
+        "set-beside-unreadable",
+        "export A=1\nB=$(date)\necho hi\n",
+        Op::Set("A", "x y"),
+    ),
+    (
+        "set-concatenated",
+        "export A='a'\\''b'\nexport B=2\n",
+        Op::Set("A", "c'd"),
+    ),
+    (
+        "set-non-ascii",
+        "export A=1\nexport B=2\n",
+        Op::Set("A", "\u{fc}\u{2713}"),
+    ),
+    (
+        "set-tabs",
+        "\texport\tA=1  # c\nexport B=2\n",
+        Op::Set("A", "new"),
+    ),
+    ("append-lf", "export A=1\n", Op::Set("NEW", "v")),
+    ("append-no-eol", "export A=1", Op::Set("NEW", "v w")),
+    (
+        "append-after-dotenv",
+        "dotenv\nexport A=1\n",
+        Op::Set("NEW", "it's"),
+    ),
+    (
+        "remove-duplicates",
+        "export A=1\n# c\nexport B=2\nexport A=3\n",
+        Op::Remove("A"),
+    ),
+    (
+        "remove-multiline",
+        "export A='l1\nl2'\nexport B=2\n",
+        Op::Remove("A"),
+    ),
+];
+
+/// devcontainer.json scenarios: string members of the two environment objects.
+static DEVCONTAINER_SCENARIOS: [(&str, &str, Op); 19] = [
+    (
+        "set-basic",
+        "{\n  // c\n  \"containerEnv\": {\n    \"A\": \"old\",\n    \"B\": \"2\"\n  }\n}\n",
+        Op::Set("A", "new"),
+    ),
+    (
+        "set-escapes",
+        "{\"containerEnv\": {\"A\": \"1\", \"B\": \"2\"}}",
+        Op::Set("A", "say \"hi\" \\ /\n\t\r\u{8}\u{c}\u{1}\u{1f}"),
+    ),
+    (
+        "set-non-ascii",
+        "{\"containerEnv\": {\"A\": \"1\", \"B\": \"2\"}}",
+        Op::Set("A", "\u{fc}\u{2713}\u{1d11e}"),
+    ),
+    (
+        "set-remote",
+        "{\"containerEnv\": {\"A\": \"c\", \"B\": \"2\"}, \"remoteEnv\": {\"A\": \"r\"}}",
+        Op::Set("A", "x"),
+    ),
+    (
+        "set-duplicate",
+        "{\"containerEnv\": {\"A\": \"1\", \"B\": \"2\", \"A\": \"3\"}}",
+        Op::Set("A", "4"),
+    ),
+    (
+        "set-empty",
+        "{\"remoteEnv\": {\"A\": \"full\", \"B\": \"2\"}}",
+        Op::Set("A", ""),
+    ),
+    (
+        "set-crlf",
+        "{\r\n  \"remoteEnv\": {\r\n    \"A\": \"1\",\r\n    \"B\": \"2\"\r\n  }\r\n}\r\n",
+        Op::Set("A", "two words"),
+    ),
+    (
+        "set-escaped-neighbors",
+        "{\"containerEnv\": {\"A\": \"\\u0041\", \"B\": \"\\u00e9\\n\"}}",
+        Op::Set("A", "z"),
+    ),
+    (
+        "set-beside-variable",
+        "{\"containerEnv\": {\"A\": \"${localEnv:HOME}\", \"B\": \"1\"}}",
+        Op::Set("B", "2"),
+    ),
+    (
+        "set-trailing-comma",
+        "{\n  \"containerEnv\": {\n    \"A\": \"1\",\n    \"B\": \"2\",\n  },\n}\n",
+        Op::Set("B", "it's"),
+    ),
+    (
+        "remove-last",
+        "{\n  \"containerEnv\": {\n    \"A\": \"1\",\n    \"B\": \"2\"\n  }\n}\n",
+        Op::Remove("B"),
+    ),
+    (
+        "remove-first",
+        "{\n  \"containerEnv\": {\n    \"A\": \"1\",\n    \"B\": \"2\"\n  }\n}\n",
+        Op::Remove("A"),
+    ),
+    (
+        "remove-only",
+        "{\"containerEnv\": {\"A\": \"1\"}, \"remoteEnv\": {\"B\": \"2\"}}",
+        Op::Remove("A"),
+    ),
+    (
+        "remove-both-scopes",
+        "{\"containerEnv\": {\"A\": \"c\", \"B\": \"1\"},\n \"remoteEnv\": {\"A\": \"r\"}}",
+        Op::Remove("A"),
+    ),
+    (
+        "remove-commented",
+        "{\"containerEnv\": {\n  // about A\n  \"A\": \"1\", // trailing\n  \"B\": \"2\"\n}}",
+        Op::Remove("A"),
+    ),
+    (
+        "remove-same-line",
+        "{\"containerEnv\": {\"B\": \"2\", \"A\": \"1\", \"C\": \"3\"}}",
+        Op::Remove("A"),
+    ),
+    (
+        "remove-comment-before-comma",
+        "{\"containerEnv\": {\"A\": \"1\" /* c */, \"B\": \"2\"}}",
+        Op::Remove("A"),
+    ),
+    (
+        "remove-comma-next-line",
+        "{\"containerEnv\": {\n  \"A\": \"1\"\n  , \"B\": \"2\"\n}}",
+        Op::Remove("A"),
+    ),
+    (
+        "set-both-control",
+        "{\"containerEnv\": {\"A\": \"1\"},\n \"remoteEnv\": {\"A\": \"2\"}}",
+        Op::Set("A", "a\nb"),
+    ),
+];
+
+const STRICT: [Dialect; 6] = [
     Dialect::Compose,
     Dialect::ComposeRaw,
     Dialect::DirenvDotenv,
     Dialect::Systemd,
+    Dialect::EnvrcLiteral,
+    Dialect::DevcontainerJson,
 ];
+
+/// The scenarios a dialect is checked on, and the extension of its stored files.
+fn scenarios(dialect: Dialect) -> (Vec<&'static (&'static str, &'static str, Op)>, &'static str) {
+    match dialect {
+        Dialect::EnvrcLiteral => (ENVRC_SCENARIOS.iter().collect(), "envrc"),
+        Dialect::DevcontainerJson => (DEVCONTAINER_SCENARIOS.iter().collect(), "jsonc"),
+        _ if STRICT.contains(&dialect) => {
+            (SCENARIOS.iter().chain(&STRICT_SCENARIOS).collect(), "env")
+        }
+        _ => (SCENARIOS.iter().collect(), "env"),
+    }
+}
 
 /// The edited bytes, or None when a strict dialect refuses the input or the edit is refused.
 fn edited(dialect: Dialect, input: &str, op: &Op) -> Option<Vec<u8>> {
@@ -156,13 +346,9 @@ fn edits_read_back_in_the_reference_readers() {
         if write {
             fs::create_dir_all(&dir).expect("edits directory");
         }
-        let extra: &[(&str, &str, Op)] = if STRICT.contains(&dialect) {
-            &STRICT_SCENARIOS
-        } else {
-            &[]
-        };
-        for (name, input, op) in SCENARIOS.iter().chain(extra) {
-            let path = dir.join(format!("{name}.env"));
+        let (list, extension) = scenarios(dialect);
+        for (name, input, op) in list {
+            let path = dir.join(format!("{name}.{extension}"));
             let Some(bytes) = edited(dialect, input, op) else {
                 if write {
                     let _ = fs::remove_file(&path);

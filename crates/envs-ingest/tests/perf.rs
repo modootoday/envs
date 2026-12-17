@@ -36,6 +36,8 @@ fn shapes() -> Vec<(&'static str, String)> {
         ("unclosed quote lines", repeat("", "A='x\n", "")),
         ("separators without values", repeat("", "A:\n", "")),
         ("keys without separators", repeat("", "A \n", "")),
+        ("open brackets", repeat("", "[{", "")),
+        ("command substitutions", repeat("A=", "$(", "")),
     ]
 }
 
@@ -102,6 +104,45 @@ fn accepted_shapes() -> Vec<(Dialect, &'static str, String)> {
             "continued lines",
             repeat("", "A=a\\\nb\n", ""),
         ),
+        (
+            Dialect::EnvrcLiteral,
+            "plain exports",
+            repeat("", "export A=x/y:z\n", ""),
+        ),
+        (
+            Dialect::EnvrcLiteral,
+            "escaped quotes",
+            repeat("export A='", "a'\\''", "'\n"),
+        ),
+        (
+            Dialect::EnvrcLiteral,
+            "multi-line value",
+            repeat("export A='", "x\n", "'\n"),
+        ),
+        (
+            Dialect::EnvrcLiteral,
+            "unreadable lines",
+            repeat("", "B=$(x) && y\n", "export A=1\n"),
+        ),
+        (
+            Dialect::DevcontainerJson,
+            "many members",
+            repeat(
+                "{\"containerEnv\": {",
+                "\"K\": \"v\\n\\u00e9\", ",
+                "\"A\": \"1\"}}",
+            ),
+        ),
+        (
+            Dialect::DevcontainerJson,
+            "comments",
+            repeat("{\"remoteEnv\": {\"A\": \"1\"", " /* c */ // c\n", "}}"),
+        ),
+        (
+            Dialect::DevcontainerJson,
+            "long string",
+            repeat("{\"containerEnv\": {\"A\": \"", "\\\\x", "\"}}"),
+        ),
     ]
 }
 
@@ -127,9 +168,15 @@ fn removing_a_key_repeated_on_every_other_line_stays_linear() {
     for dialect in Dialect::ALL {
         // A strict dialect refuses the junk line, so a comment stands in for it there.
         let junk = repeat("", "A=1\n!!!\n", "");
-        let input = match dialect.parse(junk.as_bytes()) {
-            Ok(_) => junk,
-            Err(_) => repeat("", "A=1\n# c\n", ""),
+        let input = match dialect {
+            Dialect::EnvrcLiteral => repeat("", "export A=1\n!!!\n", ""),
+            Dialect::DevcontainerJson => repeat(
+                "{\"containerEnv\": {",
+                "\"A\": \"1\",\n// c\n",
+                "\"B\": \"2\"}}",
+            ),
+            _ if dialect.parse(junk.as_bytes()).is_ok() => junk,
+            _ => repeat("", "A=1\n# c\n", ""),
         };
         let mut doc = dialect.parse(input.as_bytes()).expect("parse");
         let started = Instant::now();

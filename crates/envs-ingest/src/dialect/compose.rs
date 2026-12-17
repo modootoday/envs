@@ -177,6 +177,7 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
             },
             value_span: edit,
             span: lines(start, last),
+            scope: None,
         }));
         pos = next;
     }

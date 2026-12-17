@@ -1,0 +1,14 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "bash drops a NUL byte from the input; envs refuses it",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "includes": [],
+ "error": [
+  2,
+  "nul-byte"
+ ]
+}

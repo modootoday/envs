@@ -85,6 +85,7 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
                     },
                     value_span: value_start..token_end,
                     span: start..next,
+                    scope: None,
                 });
             } else {
                 regions.push((start..next, NodeKind::Skipped));

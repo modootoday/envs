@@ -1,0 +1,4 @@
+{
+ "remoteEnv": {"A": "r"},
+ "containerEnv": {"A": "c", "B": "b"}
+}

@@ -38,6 +38,19 @@ pub enum FindingCode {
     AssignmentTooLong,
     /// envs could not confirm how the reference reads this input, so it refuses it.
     Unconfirmed,
+    /// envrc: a line envs does not evaluate, so it takes nothing from it; bash still runs it.
+    NotReadable,
+    /// envrc: an export of a name that bash or direnv sets, guards or leaves out of the
+    /// environment, so the value written is not the value loaded.
+    SpecialVariable,
+    /// devcontainer: input the reference JSONC parser reports an error for.
+    InvalidJson,
+    /// devcontainer: an environment object, or a value in one, of a type the schema does
+    /// not allow.
+    InvalidValue,
+    /// devcontainer: a containerEnv value with a control character, which the Dev Containers
+    /// CLI does not hand to the container unchanged; the value is still read as written.
+    AlteredByTool,
 }
 
 impl FindingCode {
@@ -61,6 +74,11 @@ impl FindingCode {
             Self::FileTooLarge => "file-too-large",
             Self::AssignmentTooLong => "assignment-too-long",
             Self::Unconfirmed => "unconfirmed",
+            Self::NotReadable => "not-readable",
+            Self::SpecialVariable => "special-variable",
+            Self::InvalidJson => "invalid-json",
+            Self::InvalidValue => "invalid-value",
+            Self::AlteredByTool => "altered-by-tool",
         }
     }
 }

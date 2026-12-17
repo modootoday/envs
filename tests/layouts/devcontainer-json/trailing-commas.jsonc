@@ -1,0 +1,6 @@
+{
+  "containerEnv": {
+    "A": "1",
+  },
+  "forwardPorts": [1, 2,],
+}

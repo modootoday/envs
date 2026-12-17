@@ -1,0 +1,20 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "assigning a string to __proto__ is ignored by JavaScript",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ]
+ ],
+ "findings": [
+  [
+   1,
+   "reserved-key"
+  ]
+ ],
+ "verified": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it"
+}

@@ -1,0 +1,36 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "bash(1) SIMPLE COMMANDS, export builtin",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "two"
+  ]
+ ],
+ "findings": [],
+ "includes": [],
+ "entries": [
+  [
+   "A",
+   1,
+   1,
+   "bare",
+   true
+  ],
+  [
+   "B",
+   2,
+   2,
+   "bare",
+   true
+  ]
+ ],
+ "verified": "direnv v2.38.2 stdlib under bash 5.1.16, 5.2.37 and 5.3.20"
+}

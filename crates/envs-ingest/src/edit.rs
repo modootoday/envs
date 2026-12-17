@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use zeroize::Zeroizing;
 
-use crate::cst::Document;
+use crate::cst::{Document, Entry};
 use crate::dialect::Dialect;
 use crate::finding::{Finding, FindingCode};
 use crate::quote::{PLAINEST, spell};
@@ -22,6 +22,9 @@ pub enum EditError {
     /// last line that takes the next line as its value (dotenv 16 reads A: then a line
     /// break as A with the following line as its value).
     Unstable,
+    /// The dialect cannot add a key: devcontainer-json would have to choose between
+    /// containerEnv and remoteEnv.
+    Unsupported,
 }
 
 impl fmt::Display for EditError {
@@ -30,6 +33,7 @@ impl fmt::Display for EditError {
             Self::InvalidKey => "the key cannot be written in this dialect",
             Self::Unrepresentable => "the value cannot be written so that it reads back the same",
             Self::Unstable => "the edit would change other values",
+            Self::Unsupported => "the dialect cannot add a key",
         })
     }
 }
@@ -57,18 +61,26 @@ impl Document {
     /// Sets a key. An existing key gets only its winning value rewritten, in the same quote
     /// style when that reads back, else in the plainest style that does, with a finding. A
     /// value joined from several parts is always rewritten in the plainest style, with a finding.
-    /// A new key is appended as a line at the end of the file.
+    /// In devcontainer-json the winning value of each object that holds the key is rewritten,
+    /// and a containerEnv value written with a control character reads back with an
+    /// `altered-by-tool` finding.
+    /// A new key is appended as a line at the end of the file, after export in envrc-literal.
     ///
     /// # Errors
-    /// `InvalidKey`, `Unrepresentable`, or `Unstable` when every appended line would change
-    /// how the existing last line reads; the document is unchanged.
+    /// `InvalidKey`, `Unrepresentable`, `Unsupported` (a new devcontainer-json key), or
+    /// `Unstable` when every appended line would change the last line; nothing changes.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), EditError> {
         let before = self.snapshot();
         if let Some(entry) = self.get(key) {
             // A value joined from several parts has no single style to keep.
             let current = (!entry.concatenated).then_some(entry.quote);
-            let span = entry.value_span.clone();
             let line = entry.lines.first;
+            let mut spans: Vec<Range<usize>> = self
+                .targets(key)
+                .iter()
+                .map(|e| e.value_span.clone())
+                .collect();
+            spans.sort_by_key(|s| s.start);
             let order = current
                 .into_iter()
                 .chain(PLAINEST.into_iter().filter(|s| Some(*s) != current));
@@ -76,10 +88,13 @@ impl Document {
                 let Some(spelling) = spell(self.dialect, style, value) else {
                     continue;
                 };
-                let splices = [Splice {
-                    span: span.clone(),
-                    with: spelling.as_bytes(),
-                }];
+                let splices: Vec<Splice<'_>> = spans
+                    .iter()
+                    .map(|span| Splice {
+                        span: span.clone(),
+                        with: spelling.as_bytes(),
+                    })
+                    .collect();
                 if let Ok(next) = self.accept(&splices, &before, key, Some(value)) {
                     self.replace_with(next);
                     if Some(style) != current {
@@ -93,6 +108,9 @@ impl Document {
             }
             return Err(EditError::Unrepresentable);
         }
+        let Some(prefix) = self.dialect.append_prefix() else {
+            return Err(EditError::Unsupported);
+        };
         if !self.dialect.accepts_key(key) {
             return Err(EditError::InvalidKey);
         }
@@ -107,9 +125,10 @@ impl Document {
             let Some(spelling) = spell(self.dialect, style, value) else {
                 continue;
             };
-            let size = lead.len() + key.len() + 1 + spelling.len() + eol.len();
+            let size = lead.len() + prefix.len() + key.len() + 1 + spelling.len() + eol.len();
             let mut line = Zeroizing::new(Vec::with_capacity(size));
             line.extend_from_slice(lead);
+            line.extend_from_slice(prefix.as_bytes());
             line.extend_from_slice(key.as_bytes());
             line.push(b'=');
             line.extend_from_slice(spelling.as_bytes());
@@ -143,7 +162,7 @@ impl Document {
     /// # Errors
     /// `Unstable` when the other values would not read back the same.
     pub fn remove(&mut self, key: &str) -> Result<bool, EditError> {
-        let splices: Vec<Splice<'_>> = self
+        let mut splices: Vec<Splice<'_>> = self
             .entries
             .iter()
             .filter(|e| e.key == key)
@@ -152,6 +171,8 @@ impl Document {
                 with: b"",
             })
             .collect();
+        // devcontainer-json lists remoteEnv after containerEnv whatever their file order.
+        splices.sort_by_key(|s| s.span.start);
         if splices.is_empty() {
             return Ok(false);
         }
@@ -161,6 +182,19 @@ impl Document {
             .map_err(|_| EditError::Unstable)?;
         self.replace_with(next);
         Ok(true)
+    }
+
+    /// The entries a set rewrites: the winning one, and in devcontainer-json the winning one
+    /// of each object, since the CLI applies containerEnv and remoteEnv to different processes.
+    fn targets(&self, key: &str) -> Vec<&Entry> {
+        let mut out: Vec<&Entry> = Vec::new();
+        for entry in self.entries.iter().rev().filter(|e| e.key == key) {
+            let first = out.is_empty();
+            if first || (entry.scope.is_some() && out.iter().all(|e| e.scope != entry.scope)) {
+                out.push(entry);
+            }
+        }
+        out
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -199,7 +233,10 @@ impl Document {
             return Err(Rejection::Others);
         }
         let target_ok = match want {
-            Some(value) => next.get(key).is_some_and(|e| e.value.as_str() == value),
+            Some(value) => {
+                let written = next.targets(key);
+                !written.is_empty() && written.iter().all(|e| e.value.as_str() == value)
+            }
             None => next.get(key).is_none(),
         };
         if target_ok {
@@ -270,6 +307,14 @@ fn findings_kept(doc: &Document, splices: &[Splice<'_>], next: &[Finding]) -> bo
             Some(&(_, _, _, by)) => *exact.entry((moved(f.line, by), f.code)).or_default() += 1,
             None => *exact.entry((moved(f.line, shift), f.code)).or_default() += 1,
         }
+    }
+    // A value written with a control character may raise this finding on its own lines.
+    for &(from, _, added, by) in &regions {
+        let range = (moved(from, by), moved(from + added, by), 1);
+        ranged
+            .entry(FindingCode::AlteredByTool)
+            .or_default()
+            .push(range);
     }
     for ranges in ranged.values_mut() {
         merge_ranges(ranges);

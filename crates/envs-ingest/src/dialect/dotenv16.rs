@@ -327,6 +327,7 @@ fn entry(folded: &Folded, src: &[u8], index: &LineIndex, m: &Match) -> Entry {
         },
         value_span: edit_bytes,
         span: start..end,
+        scope: None,
     }
 }
 

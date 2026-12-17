@@ -1,0 +1,16 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "none of these is a metacharacter or expansion character; history expansion is off in a script",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "a=b%c^d,e:f+g@h-i.j/k]l!m"
+  ]
+ ],
+ "findings": [],
+ "includes": [],
+ "verified": "direnv v2.38.2 stdlib under bash 5.1.16, 5.2.37 and 5.3.20"
+}

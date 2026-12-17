@@ -1,0 +1,20 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "scanner.ts scanString escapes; control characters in containerEnv are reported",
+ "ok": false,
+ "values": [
+  [
+   "A",
+   "q\"b\\s/n\nt\tr\rb\bf\f"
+  ]
+ ],
+ "findings": [
+  [
+   1,
+   "altered-by-tool"
+  ]
+ ],
+ "verified": "jsonc-parser 3.3.1 as the Dev Containers CLI 0.93.0 reads it"
+}

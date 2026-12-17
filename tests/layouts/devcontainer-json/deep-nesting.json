@@ -1,0 +1,13 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "the reference recurses; envs refuses past 512 levels",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "error": [
+  1,
+  "unconfirmed"
+ ]
+}

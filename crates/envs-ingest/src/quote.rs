@@ -4,7 +4,7 @@
 use zeroize::Zeroizing;
 
 use crate::cst::QuoteStyle;
-use crate::dialect::Dialect;
+use crate::dialect::{Dialect, devcontainer, envrc};
 
 /// Plainest first.
 pub(crate) const PLAINEST: [QuoteStyle; 4] = [
@@ -23,6 +23,18 @@ pub(crate) fn spell(dialect: Dialect, style: QuoteStyle, value: &str) -> Option<
         return None;
     }
     match (dialect, style) {
+        (Dialect::EnvrcLiteral, QuoteStyle::Bare) => value
+            .bytes()
+            .all(envrc::is_plain)
+            .then(|| Zeroizing::new(value.to_owned())),
+        (Dialect::EnvrcLiteral, QuoteStyle::Single) => {
+            (!value.contains('\0')).then(|| envrc::single_quoted(value))
+        }
+        // Substitution would read a variable reference written into the value.
+        (Dialect::DevcontainerJson, QuoteStyle::Double) => (!value.contains("${")
+            && !value.contains('\0'))
+        .then(|| devcontainer::json_string(value)),
+        (Dialect::EnvrcLiteral | Dialect::DevcontainerJson, _) => None,
         (Dialect::ComposeRaw, QuoteStyle::Bare) => Some(Zeroizing::new(value.to_owned())),
         (Dialect::ComposeRaw, _)
         | (Dialect::Compose | Dialect::DirenvDotenv | Dialect::Systemd, QuoteStyle::Backtick) => {

@@ -3,8 +3,11 @@
 mod compose;
 mod compose_raw;
 mod compose_template;
+pub(crate) mod devcontainer;
 mod direnv;
 mod dotenv16;
+pub(crate) mod envrc;
+mod envrc_stop;
 mod envs0;
 mod node_parseenv;
 mod systemd;
@@ -38,6 +41,13 @@ pub enum Dialect {
     DirenvDotenv,
     /// systemd 262.2 `EnvironmentFile=`.
     Systemd,
+    /// The literal lines of a direnv 2.38.2 `.envrc`, which is a bash script and is never run:
+    /// top-level exports of literal values, and dotenv calls, kept as includes.
+    EnvrcLiteral,
+    /// The `containerEnv` and `remoteEnv` objects of a `devcontainer.json`, read as the Dev
+    /// Containers CLI 0.93.0 reads the file (jsonc-parser 3.3.1). Variable references such
+    /// as `${localEnv:VAR}` stay literal text.
+    DevcontainerJson,
 }
 
 /// Why a dialect refused an input. Neither variant carries any text of the input.
@@ -62,7 +72,7 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 impl Dialect {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Dotenv16,
         Self::NodeParseEnv,
         Self::Envs0,
@@ -70,6 +80,8 @@ impl Dialect {
         Self::ComposeRaw,
         Self::DirenvDotenv,
         Self::Systemd,
+        Self::EnvrcLiteral,
+        Self::DevcontainerJson,
     ];
 
     /// Stable name used in profiles and in the conformance corpus.
@@ -83,6 +95,8 @@ impl Dialect {
             Self::ComposeRaw => "compose-raw",
             Self::DirenvDotenv => "direnv-dotenv",
             Self::Systemd => "systemd",
+            Self::EnvrcLiteral => "envrc-literal",
+            Self::DevcontainerJson => "devcontainer-json",
         }
     }
 
@@ -112,6 +126,8 @@ impl Dialect {
             Self::ComposeRaw => compose_raw::parse(text)?,
             Self::DirenvDotenv => direnv::parse(text)?,
             Self::Systemd => systemd::parse(text)?,
+            Self::EnvrcLiteral => envrc::parse(text)?,
+            Self::DevcontainerJson => devcontainer::parse(text)?,
         })
     }
 
@@ -123,14 +139,31 @@ impl Dialect {
 
     /// Whether the reference stores values in a JavaScript object, which drops __proto__.
     pub(crate) fn drops_reserved_key(self) -> bool {
-        matches!(self, Self::Dotenv16 | Self::NodeParseEnv | Self::Envs0)
+        matches!(
+            self,
+            Self::Dotenv16 | Self::NodeParseEnv | Self::Envs0 | Self::DevcontainerJson
+        )
+    }
+
+    /// The text written before the key of an appended line, or None when the dialect does
+    /// not append: a devcontainer key would need a choice between its two objects.
+    pub(crate) fn append_prefix(self) -> Option<&'static str> {
+        match self {
+            Self::DevcontainerJson => None,
+            Self::EnvrcLiteral => Some("export "),
+            _ => Some(""),
+        }
     }
 
     /// Whether a lone CR ends a line for this dialect.
     pub(crate) fn lone_cr_ends_line(self) -> bool {
         matches!(
             self,
-            Self::Dotenv16 | Self::Envs0 | Self::DirenvDotenv | Self::Systemd
+            Self::Dotenv16
+                | Self::Envs0
+                | Self::DirenvDotenv
+                | Self::Systemd
+                | Self::DevcontainerJson
         )
     }
 
@@ -163,6 +196,8 @@ impl Dialect {
             }
             Self::DirenvDotenv => ascii_with(b"_."),
             Self::Systemd => ascii_with(b"_") && !key.starts_with(|c: char| c.is_ascii_digit()),
+            Self::EnvrcLiteral => envrc::accepts_key(key),
+            Self::DevcontainerJson => devcontainer::accepts_key(key),
         }
     }
 }

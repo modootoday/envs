@@ -1,0 +1,13 @@
+{
+ "dialect": "devcontainer-json",
+ "reference": "devcontainers/cli@v0.93.0, jsonc-parser@3.3.1",
+ "derived": "hand",
+ "notes": "a lone surrogate has no UTF-8 form",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "error": [
+  1,
+  "unconfirmed"
+ ]
+}

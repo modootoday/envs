@@ -1,0 +1,31 @@
+{
+ "dialect": "envrc-literal",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "includes keep their lines, so later exports win",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "includes": [
+  [
+   2,
+   null,
+   true
+  ],
+  [
+   4,
+   "x.env",
+   false
+  ]
+ ],
+ "verified": "direnv v2.38.2 stdlib under bash 5.1.16, 5.2.37 and 5.3.20"
+}
