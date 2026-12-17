@@ -184,7 +184,7 @@ pub fn unpad(padded: &[u8]) -> Result<&[u8], CryptoError> {
         .checked_add(len)
         .filter(|end| *end <= padded.len())
         .ok_or(CryptoError::Format("payload length does not fit"))?;
-    if padded.len() != end.div_ceil(BLOCK) * BLOCK || padded.len() % BLOCK != 0 {
+    if padded.len() != end.div_ceil(BLOCK) * BLOCK {
         return Err(CryptoError::Format(
             "padding is not the smallest multiple of 256",
         ));
