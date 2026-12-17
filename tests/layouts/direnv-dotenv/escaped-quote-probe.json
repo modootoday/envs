@@ -1,0 +1,13 @@
+{
+ "dialect": "direnv-dotenv",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "pkg/dotenv/parse.go L23, L134-147 @v2.38.2: several closing quotes, probe refused",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "error": [
+  1,
+  "unconfirmed"
+ ]
+}

@@ -1,0 +1,34 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L140-193 @v262.2: the escape eats the CR, the LF ends the value",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "a"
+  ],
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [],
+ "entries": [
+  [
+   "A",
+   1,
+   1,
+   "bare",
+   false
+  ],
+  [
+   "B",
+   2,
+   2,
+   "bare",
+   false
+  ]
+ ]
+}

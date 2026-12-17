@@ -1,0 +1,34 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L205, L38-71 @v2.18.0: parsing resumes right after the closing quote",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "x"
+  ],
+  [
+   "B",
+   "1"
+  ]
+ ],
+ "findings": [],
+ "entries": [
+  [
+   "A",
+   1,
+   1,
+   "double",
+   false
+  ],
+  [
+   "B",
+   1,
+   1,
+   "bare",
+   false
+  ]
+ ]
+}

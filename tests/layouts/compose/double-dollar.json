@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L228-233 @v2.18.0: \\$ becomes $$, left for interpolation",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "$$x $y"
+  ]
+ ],
+ "findings": []
+}

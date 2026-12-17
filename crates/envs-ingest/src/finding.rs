@@ -1,24 +1,36 @@
 //! Findings: what a dialect skipped or refused, by line and code, never by text.
 
-/// Why a line was reported.
+/// Why a line was reported, or why an input was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FindingCode {
     /// The reference reader ignores this line without an error.
     SkippedLine,
     /// envs 0.x: a line with no `=`.
     NotEnvLine,
-    /// envs 0.x: nothing before `=`.
+    /// Nothing before the separator: envs 0.x reports it; Compose and its raw format fail.
     EmptyKey,
-    /// envs 0.x: a key outside `[A-Za-z0-9_.-]`.
+    /// A key the reference does not take: envs 0.x reports it, Compose and its raw format
+    /// fail, and systemd drops the assignment.
     InvalidKey,
-    /// envs 0.x: a quote that never closes; the rest of the file is not read.
+    /// A quote that never closes: envs 0.x stops reading; Compose and direnv fail.
     UnterminatedQuote,
     /// envs 0.x: text after a closing quote that is not a comment.
     TrailingContent,
     /// An edit had to change the quote style of a value to keep it readable.
     QuoteStyleChanged,
-    /// An assignment to __proto__, which no reference reader stores; it is not read.
+    /// An assignment to __proto__, which no JavaScript reference reader stores; it is not read.
     ReservedKey,
+    /// Compose and its raw format: a key with no value takes the value of the same name
+    /// from the environment, and is left out when there is none.
+    InheritedKey,
+    /// direnv: a line its grammar does not match, which fails the whole file.
+    InvalidLine,
+    /// systemd: a NUL byte, which fails the whole file.
+    NulByte,
+    /// Compose raw format: a line of 64 KiB or more, which fails the whole file.
+    LineTooLong,
+    /// envs could not confirm how the reference reads this input, so it refuses it.
+    Unconfirmed,
 }
 
 impl FindingCode {
@@ -34,6 +46,11 @@ impl FindingCode {
             Self::TrailingContent => "trailing-content",
             Self::QuoteStyleChanged => "quote-style-changed",
             Self::ReservedKey => "reserved-key",
+            Self::InheritedKey => "inherited-key",
+            Self::InvalidLine => "invalid-line",
+            Self::NulByte => "nul-byte",
+            Self::LineTooLong => "line-too-long",
+            Self::Unconfirmed => "unconfirmed",
         }
     }
 }

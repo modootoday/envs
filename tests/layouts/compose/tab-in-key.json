@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L116-118, L51-53 @v2.18.0: isSpace skips the tab, only a space is refused",
+ "ok": true,
+ "values": [
+  [
+   "A\tB",
+   "1"
+  ]
+ ],
+ "findings": []
+}

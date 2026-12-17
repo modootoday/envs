@@ -1,0 +1,14 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L256-285 @v262.2: an open quote at EOF still pushes",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "abc"
+  ]
+ ],
+ "findings": []
+}

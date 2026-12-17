@@ -1,0 +1,26 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L167-169 @v2.18.0: only a space before # starts a comment",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "x#y"
+  ],
+  [
+   "C",
+   "z\t# t"
+  ],
+  [
+   "D",
+   "x"
+  ]
+ ],
+ "findings": []
+}

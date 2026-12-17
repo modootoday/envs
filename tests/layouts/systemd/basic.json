@@ -1,0 +1,34 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L66-181 @v262.2",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "two words"
+  ]
+ ],
+ "findings": [],
+ "entries": [
+  [
+   "A",
+   1,
+   1,
+   "bare",
+   false
+  ],
+  [
+   "B",
+   2,
+   2,
+   "bare",
+   false
+  ]
+ ]
+}

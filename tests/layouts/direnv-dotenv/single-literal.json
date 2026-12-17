@@ -1,0 +1,14 @@
+{
+ "dialect": "direnv-dotenv",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "pkg/dotenv/parse.go L155-159, L166-168 @v2.38.2: single quotes are final",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "a\\nb $C"
+  ]
+ ],
+ "findings": []
+}

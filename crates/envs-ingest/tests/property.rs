@@ -1,7 +1,15 @@
 //! Deterministic pseudo-random inputs over the grammar alphabet: no panic, and
 //! print(parse(b)) == b for every accepted input in every dialect.
 
-use envs_ingest::Dialect;
+use envs_ingest::{Dialect, ParseError};
+
+/// Dialects whose reference fails on some inputs, or whose reading of them is unconfirmed.
+const STRICT: [Dialect; 4] = [
+    Dialect::Compose,
+    Dialect::ComposeRaw,
+    Dialect::DirenvDotenv,
+    Dialect::Systemd,
+];
 
 /// xorshift64*: enough spread for input generation, no extra crate.
 struct Rng(u64);
@@ -83,9 +91,16 @@ fn print_parse_is_identity_on_random_inputs() {
     for _ in 0..4000 {
         let bytes = input(&mut rng);
         for dialect in Dialect::ALL {
-            let Ok(doc) = dialect.parse(&bytes) else {
-                assert!(std::str::from_utf8(&bytes).is_err(), "valid UTF-8 refused");
-                continue;
+            let doc = match dialect.parse(&bytes) {
+                Ok(doc) => doc,
+                Err(ParseError::NotUtf8 { .. }) => {
+                    assert!(std::str::from_utf8(&bytes).is_err(), "valid UTF-8 refused");
+                    continue;
+                }
+                Err(ParseError::Refused { .. }) => {
+                    assert!(STRICT.contains(&dialect), "{dialect:?} refused {bytes:?}");
+                    continue;
+                }
             };
             accepted += 1;
             assert_eq!(*dialect.print(&doc), bytes, "{dialect:?} {bytes:?}");

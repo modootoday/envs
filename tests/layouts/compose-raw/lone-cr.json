@@ -1,0 +1,14 @@
+{
+ "dialect": "compose-raw",
+ "reference": "docker/cli@v29.10.2 kvfile, docker/compose@v5.8.1 raw format",
+ "derived": "hand",
+ "notes": "bufio.ScanLines splits on LF only",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1\rB=2"
+  ]
+ ],
+ "findings": []
+}

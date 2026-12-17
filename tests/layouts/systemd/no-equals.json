@@ -1,0 +1,19 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L80-86 @v262.2: a key without = is forgotten",
+ "ok": false,
+ "values": [
+  [
+   "B",
+   "1"
+  ]
+ ],
+ "findings": [
+  [
+   1,
+   "skipped-line"
+  ]
+ ]
+}

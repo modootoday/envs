@@ -1,0 +1,13 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/fileio.c L838-845 @v262.2",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "error": [
+  2,
+  "nul-byte"
+ ]
+}

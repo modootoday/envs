@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L178-188 @v2.18.0: other backslashes kept, no escape expansion in single quotes",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "a\\nb\\\\c"
+  ]
+ ],
+ "findings": []
+}

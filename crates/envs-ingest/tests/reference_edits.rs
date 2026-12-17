@@ -115,7 +115,8 @@ fn check(dialect: Dialect, name: &str, input: &str, op: &Op, bytes: &[u8], dir: 
 fn edits_read_back_in_the_reference_readers() {
     let write = std::env::var_os("ENVS_WRITE_EDITS").is_some();
     let mut checked = 0;
-    for dialect in Dialect::ALL {
+    // Stored edits come from the generator, which covers the JavaScript readers only.
+    for dialect in [Dialect::Dotenv16, Dialect::NodeParseEnv, Dialect::Envs0] {
         let dir = corpus_dir().join(dialect.name()).join("edits");
         if write {
             fs::create_dir_all(&dir).expect("edits directory");

@@ -1,0 +1,13 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L102-138 @v262.2: text after a closing quote, probe refused",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "error": [
+  1,
+  "unconfirmed"
+ ]
+}

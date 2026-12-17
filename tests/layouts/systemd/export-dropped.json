@@ -1,0 +1,19 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-util.c L31-58, src/core/execute.c L1029 @v262.2: invalid names dropped",
+ "ok": false,
+ "values": [
+  [
+   "B",
+   "2"
+  ]
+ ],
+ "findings": [
+  [
+   1,
+   "invalid-key"
+  ]
+ ]
+}

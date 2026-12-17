@@ -1,0 +1,13 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L128-131 @v2.18.0: unicode.IsLetter tables not reproduced, probe refused",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "error": [
+  1,
+  "unconfirmed"
+ ]
+}

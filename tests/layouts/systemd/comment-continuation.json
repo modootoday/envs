@@ -1,0 +1,23 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L241-258 @v262.2: since v254 the next line is not a comment",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "1"
+  ]
+ ],
+ "findings": [],
+ "entries": [
+  [
+   "A",
+   2,
+   2,
+   "bare",
+   false
+  ]
+ ]
+}

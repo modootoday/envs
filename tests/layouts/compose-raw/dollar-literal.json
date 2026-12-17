@@ -1,0 +1,14 @@
+{
+ "dialect": "compose-raw",
+ "reference": "docker/cli@v29.10.2 kvfile, docker/compose@v5.8.1 raw format",
+ "derived": "hand",
+ "notes": "cmd/compose/compose.go L108-118 @v5.8.1: raw, no interpolation",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "$B ${C}"
+  ]
+ ],
+ "findings": []
+}

@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L19, L235-251 @v2.18.0: three octal digits up to 255",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "\u00ffS4\\189"
+  ]
+ ],
+ "findings": []
+}

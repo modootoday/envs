@@ -1,0 +1,14 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L457-497 @v262.2: load_env_file does not expand",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "$B ${C}"
+  ]
+ ],
+ "findings": []
+}

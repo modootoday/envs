@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L70 @v2.18.0: later assignment wins",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "2"
+  ]
+ ],
+ "findings": []
+}

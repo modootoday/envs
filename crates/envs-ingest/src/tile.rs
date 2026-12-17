@@ -39,11 +39,12 @@ pub(crate) fn assemble(
     let source = Zeroizing::new(source);
     let mut findings = scan.findings;
     let mut regions = scan.regions;
-    // Every reference reader stores into a JavaScript object, where this key never lands.
+    // A JavaScript reference stores into an object, where this key never lands.
+    let drops = layout.dialect.drops_reserved_key();
     let (entries, reserved): (Vec<Entry>, Vec<Entry>) = scan
         .entries
         .into_iter()
-        .partition(|e| e.key != RESERVED_KEY);
+        .partition(|e| !drops || e.key != RESERVED_KEY);
     for entry in &reserved {
         regions.push((entry.span.clone(), NodeKind::Skipped));
         findings.push(Finding {

@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "dotenv/parser.go L19, L235-251 @v2.18.0: \\0 rewritten, a failed UnquoteChar returns the rewritten match",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "A\\\\12\\400"
+  ]
+ ],
+ "findings": []
+}
