@@ -422,7 +422,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "envs-store-unit-{tag}-{}-{}",
             std::process::id(),
-            crate::ids::now()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -439,6 +442,8 @@ mod tests {
         conn_b.execute_batch("CREATE TABLE t (x INTEGER)").unwrap();
         let id_a = FileId::of(&std::fs::metadata(&a).unwrap());
         assert!(same_file_no_wal(&conn_a, &a, id_a).is_ok());
+        // Only Unix exposes a file identity; elsewhere the header and WAL checks remain.
+        #[cfg(unix)]
         assert!(same_file_no_wal(&conn_b, &b, id_a).is_err());
         let mode: String = conn_a
             .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))

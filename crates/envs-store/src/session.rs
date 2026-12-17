@@ -435,7 +435,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "envs-store-unit-race-{}-{}",
             std::process::id(),
-            crate::ids::now()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let path = dir.join("c.db");
         let state = dir.join("state");
