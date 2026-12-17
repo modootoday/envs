@@ -1,0 +1,15 @@
+{
+ "dialect": "envs0",
+ "reference": "@modootoday/envs@0.6.0",
+ "node": "v22.23.4",
+ "ok": true,
+ "values": [
+  ["C","3"]
+ ],
+ "findings": [
+  [1,"reserved-key"]
+ ],
+ "entries": [
+  ["C",3,3,"bare",false]
+ ]
+}

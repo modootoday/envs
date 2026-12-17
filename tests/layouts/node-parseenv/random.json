@@ -1,0 +1,407 @@
+{
+ "dialect": "node-parseenv",
+ "reference": "node:util.parseEnv",
+ "node": "v22.23.4",
+ "cases": [
+  {"input":"\t\n\nX-1 =\"un\nA B=\na #b\n\tA= \"x\"yA=\nü✓\r\n","values":[["X-1","un\nA B=\na #b\n\tA= "]],"findings":[[7,"skipped-line"]]},
+  {"input":"_=\r\n\r\n","values":[["_",""]],"findings":[]},
+  {"input":"\t:a b\nA B: \"a\\nb\"\r\né ='q'k.v: a b\n","values":[["é","q"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":":=\\n\u000bb#\t\n \r\nA1\\\nexport A= \"a\" # c\nA B:\"a\" # c = \"\\\\\"\n:\r\n﻿_\r\n","values":[[":","\\n\u000bb"],["A","a"],["A B:\"a\" # c","\\\\"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"\\n n: _\t.\u000b \rA =$V\n\n=\rA:a b\nA=\n\"x\"y\nB= a#b\r\n","values":[["A",""],["B","a"],["\\n n: _\t.\u000b A","$V"]],"findings":[[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"__export \rX-1 =`q`\r","values":[["__export X-1","q"]],"findings":[]},
+  {"input":"\"\\: \tA\t \nA= v\n.\réné\\né:\r\nB=\n\"q\"\n\té: a b\r","values":[["A","v"],["B",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"export\tX-1: 'a\\'b'\n. b\t\u000b_\rexport= ü✓  \n","values":[[". b\t\u000b_export","ü✓"]],"findings":[[1,"skipped-line"]]},
+  {"input":"# c é:a#b\r\r\nnn`1.\n\n1\n\r\n\n_ \r\n\\n n\t'=b export ","values":[["\\n n\t'","b export"]],"findings":[[2,"skipped-line"],[4,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"_.\\n=\n.=n\n\r\nexport\tB: \"l1\nl2\"","values":[[".","n"],["_.\\n",""]],"findings":[[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"k.v =a#b\n`\r\n","values":[["k.v","a"]],"findings":[[2,"skipped-line"]]},
+  {"input":"é=\n`q`\né\r\n\" 1 =-'","values":[["\" 1","-'"],["é",""]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"A:\"\\\\\"\rn-#bb\nB:'a\\'b' xk.v=\nv\r","values":[["B:'a\\'b' xk.v",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"=\r '.-\n\n\r\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"A=\n\\é =\"a\\\"b\"\n\r\r\n \\n=nA\\n \r   \n","values":[["A",""],["\\n","nA\\n"],["\\é","a\\"]],"findings":[]},
+  {"input":"﻿::A \n \r\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"é=a #bexport \r\n:﻿#=n =\nexport k.v = a b # c\n`.\r _.\rk.v= a#b\n","values":[[":﻿#","n ="],["`. _.k.v","a"],["k.v","a b"],["é","a"]],"findings":[]},
+  {"input":" = v\r","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":" = \"a\\nb\"\nk.v= 'l1\nl2'\n.'\". =1b\"﻿\nA:a b\n","values":[[".'\".","1b\"﻿"],["k.v","l1\nl2"]],"findings":[[1,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"\\1\t\r\n\n\"\".\n","values":[],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"\n=\r\n","values":[["",""]],"findings":[]},
+  {"input":"é: \"a\\nb\"k.v='q' # c\r= x \rexport: \"un\n","values":[["é: \"a\\nb\"k.v","q"]],"findings":[]},
+  {"input":"\tA =a b\n\r\n'\n   \r","values":[["A","a b"]],"findings":[[3,"skipped-line"]]},
+  {"input":"   `\r.\n# c\n\r\n-AAn\"\\A:_\r# c\rexport k.v: a b\n","values":[],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":".=n\u000b\nA= \"l1\nl2\"A= \"l1\nl2\"\r\n\t\n:\u000b\u000b :\n1N=\"a\\nb\"\nX-1=\na b\r\n","values":[[".","n\u000b"],["1N","a\nb"],["A","l1\nl2"],["X-1",""]],"findings":[[4,"skipped-line"],[6,"skipped-line"],[9,"skipped-line"]]},
+  {"input":"﻿é\nA\r\r\\n_ \\n\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"   \n\n\\.\\n\rA B= 'a\\'b':\"a\" # c","values":[["\\.\\nA B","a\\"]],"findings":[]},
+  {"input":"﻿\n\n\n\"n-_\n= \"q\"","values":[],"findings":[[1,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":" = \"a\" # c\té: ü✓\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"é= \"\\\\\"\rexport export=\nv\r \"\nk.v = \"x\"y# c\n","values":[["k.v","x"],["é","\\\\"]],"findings":[[2,"skipped-line"]]},
+  {"input":"export =:\t\\﻿\r\nk.v: x \nB=\n$VX-1:a b\r\n \u000b\"_\n.\r\n\\\"﻿\r\n","values":[["B",""],["export",":\t\\﻿"]],"findings":[[2,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"1N ='a\\nb'\r\n''\n\n","values":[["1N","a\\nb"]],"findings":[[2,"skipped-line"]]},
+  {"input":"-\n1 -\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":" \n\r\nexport= 'un\r\u000b\n =1.1\n\nexport ='a\\nb'\r\n","values":[["export","un\u000b\n =1.1\n\nexport ="]],"findings":[[1,"skipped-line"]]},
+  {"input":"\"=\n #\r\n:\r\n\u000b \n","values":[["\"",""]],"findings":[[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"﻿  # c\rbn\r   \nexport= $V\n","values":[["export","$V"]],"findings":[[1,"skipped-line"]]},
+  {"input":"A B:'un\n\tB:'a\\nb'.\\n=A\u000bexport ﻿_\u000b\r","values":[["B:'a\\nb'.\\n","A\u000bexport ﻿_\u000b"]],"findings":[[1,"skipped-line"]]},
+  {"input":"é=$V\nA= 'q'\n :export =## \n","values":[[":export",""],["A","q"],["é","$V"]],"findings":[]},
+  {"input":":export export  \r\nA= \"q\"\nexport: \"q\"\n-éexport ::=\n   \n","values":[["-éexport ::",""],["A","q"]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"__ export \n\\n1\nA B=\"q\"\r","values":[["A B","q"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"\n-.`b\\n","values":[],"findings":[[2,"skipped-line"]]},
+  {"input":"\té: \"a\\nb\"\r\n#..\"\" \r\n\u000b\nk.v ='a\\nb'\n","values":[["k.v","a\\nb"]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"X-1: a b x\r\n\né\n _\nexport=a bexport\tA B: 'a\\nb'\r\r\nb\n\r","values":[["export","a bexport\tA B: 'a\\nb'"]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"1N=a b\nB= a b # c\n# c\r\n1`- \nexport = a#b x\r","values":[["1N","a b"],["B","a b"],["export","a"]],"findings":[[4,"skipped-line"]]},
+  {"input":"export\tA=$V\nA B=\na #b # c\nX-1 =\"a\\\"b\"\nA: 'un  \r\nX-1=a b\n","values":[["A B",""],["X-1","a b"],["export\tA","$V"]],"findings":[[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"  # c\n =\"un\r","values":[],"findings":[[2,"skipped-line"]]},
+  {"input":"  # c\r\n# c\nX-1=a#b \\`\r\n..=\r\n\n","values":[["..",""],["X-1","a"]],"findings":[]},
+  {"input":"A B =a b\nexport=\"q\"\r\nX-1=\"\\\\\"  n..﻿nb`b\\n\n\n","values":[["A B","a b"],["X-1","\\\\"],["export","q"]],"findings":[]},
+  {"input":"-::\"é \r\n\r\n\r\nX-1: 'q' x\n\n\n\t\rexport = =  x \n\tB= x \n'﻿\u000b\u000b\"\n","values":[["B","x"],["export","=  x"]],"findings":[[1,"skipped-line"],[4,"skipped-line"],[9,"skipped-line"]]},
+  {"input":"_' \nA B:'a\\'b' b` \r\n\\.A  \r\nX-1:\"\\\\\"A =`q` x\nA = \"a\" # c","values":[["A","a"],["X-1:\"\\\\\"A","q"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"A:'q'k.v=\nA B=\"l1\nl2\"  \n B= ü✓#c\r\n","values":[["A B","l1\nl2"],["A:'q'k.v",""],["B","ü✓"]],"findings":[]},
+  {"input":"﻿export k.v = x \r\nexport\t: a b\n\"#AA=﻿\rexport=\n\"a\" # c\r","values":[["\"#AA","﻿export="],["﻿export k.v","x"]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"-\nB= x \n","values":[["B","x"]],"findings":[[1,"skipped-line"]]},
+  {"input":" A ='a\\nb'\t=\"x\"y\n'#\u000b\n-=\\.﻿\n\r","values":[["-","\\.﻿"],["A","a\\nb"]],"findings":[[2,"skipped-line"]]},
+  {"input":"export= 'a\\nb'\n'\\n\r\n\tA\r\n\rk.v:`q`é='un\n 1N =ü✓\n","values":[["1N","ü✓"],["export","a\\nb"],["k.v:`q`é","'un"]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"1\né: \"a\\nb\"#c\r\nk.v ='q' # c\n","values":[["k.v","q"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"n_export #1\r\n1N=\n'a\\nb'\nk.v = a b\r\r","values":[["1N",""],["k.v","a b"]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"1N: \"q\"#c\nB=\"a\" # c\n   \nn-\\nb\\\\n\n","values":[["B","a"]],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export k.v= vA B =$V\n\n_\rexport=a b\nexport\tB =v\rA =`q`","values":[["_export","a b"],["export\tB","vA =`q`"],["k.v","vA B =$V"]],"findings":[]},
+  {"input":"k.v=\na b\n =\"a\\\"b\"\n   \n\nA\nn'\t﻿'==\r\n","values":[["k.v",""],["n'\t﻿'","="]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"   \r\n","values":[],"findings":[]},
+  {"input":"﻿:'l1\nl2'\nA A=\"`\n`=\r`= é#1A\\n","values":[["A A","\"`"],["`","`= é#1A\\n"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"b1. \r\n\r\n\r\n\t= `\nexport B = \"x\"y1N: 'l1\nl2'\r\n\\ A=export \n\n\n\n''\n","values":[["B","x"],["\\ A","export"]],"findings":[[1,"skipped-line"],[4,"skipped-line"],[6,"skipped-line"],[11,"skipped-line"]]},
+  {"input":"1N=\n`q`\"_n=\\=b:\nA=\n$V\n: \"q\"#cX-1: \"a\" # c","values":[["1N",""],["A",""],["`q`\"_n","\\=b:"]],"findings":[[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"  # c-export -export ﻿ #\n","values":[],"findings":[]},
+  {"input":"`A\r\tA=a b\r\nk.v=\n'un\n \nexport\tX-1= \"a\" # c\r\n\n=\n","values":[["",""],["`A\tA","a b"],["export\tX-1","a"],["k.v",""]],"findings":[[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"b\r\n\\nAb\r_nexport \u000b\nA B:a b#c\r\n   =﻿:\r\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"1N = a#b\r _ export _\r\n\\nexport \r\n","values":[["1N","a"]],"findings":[[2,"skipped-line"]]},
+  {"input":"A B= \\\n A =v\r\n","values":[["A","v"],["A B","\\"]],"findings":[]},
+  {"input":"export\tA=$V\n","values":[["export\tA","$V"]],"findings":[]},
+  {"input":"export=\na#b#c\r:é_\r\n\\nexport \n \n# c\nexport\tB =\"l1\nl2\"\r\n1N:a#b\né=\r\n﻿A\r\n","values":[["export",""],["export\tB","l1\nl2"],["é",""]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[8,"skipped-line"],[10,"skipped-line"]]},
+  {"input":":\r_\\A =\"un\tX-1 = \"a\" # c x\n\\-_b#1\n1N: ü✓\r\n\\-é\n\r","values":[[":_\\A","un\tX-1 = "]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"﻿n\"\rA= 'q'\r\n","values":[["﻿n\"A","q"]],"findings":[]},
+  {"input":" = a b\nexport:\"a\\\"b\"\r\nX-1= `q` # c\r\n","values":[["X-1","q"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"==\nexport\tA B: `q`\n1N= \"a\\nb\"\rB:'a\\'b'\n","values":[["",""],["1N","a\nb"]],"findings":[[2,"skipped-line"]]},
+  {"input":"﻿X-1=ü✓\nA=\n\"a\\\"b\"X-1 =a b\n","values":[["\"a\\\"b\"X-1","a b"],["A",""],["﻿X-1","ü✓"]],"findings":[]},
+  {"input":"=\na bA\né =ü✓é\\nn\r","values":[["",""],["é","ü✓é\\nn"]],"findings":[[2,"skipped-line"]]},
+  {"input":"é =`q` x\n-\n =.﻿\\\r\n\rb\n","values":[["é","q"],[" ",".﻿\\"]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"\u000b  -:` \n   \r1N=\n\"a\\\"b\" B:a b#c\n_Aexport =\\\nexport .\né = \"l1\nl2\"\r\n","values":[["1N",""],["_Aexport","\\"],["é","l1\nl2"]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"=\n\"a\\nb\"\nX-1= ü✓\r\nB = 'q'\r\n   \r","values":[["",""],["B","q"],["X-1","ü✓"]],"findings":[[2,"skipped-line"]]},
+  {"input":"export B= 'a\\nb'\n   \nB =a#b\n﻿n `_export A\n\té = $V\n","values":[["B","a"],["é","$V"]],"findings":[[4,"skipped-line"]]},
+  {"input":"-\r\n\u000b`-\r\n\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"1N=\n","values":[["1N",""]],"findings":[]},
+  {"input":"_﻿`A\n#\r\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"k.v = 'un1N= \"q\"\n#_\r\n\n﻿A\rA\n","values":[["k.v","'un1N= \"q\""]],"findings":[[4,"skipped-line"]]},
+  {"input":"k.v: `q`\r","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"\tA =\"\\\\\"\nexport =\n'un # c\nB ='a\\'b'\né: \"a\\nb\"\r\n#\r\n\\﻿--   \n","values":[["A","\\\\"],["B","a\\"],["export",""]],"findings":[[3,"skipped-line"],[5,"skipped-line"],[7,"skipped-line"]]},
+  {"input":": \"q\"\rX-1: 'q'\r\n k.v:$V\r","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"1N=`q` x\"`\u000b .=#.=\nB= \\\rexport\tk.v: \"x\"y\r\n","values":[["1N","q"],["B","\\export\tk.v: \"x\"y"]],"findings":[]},
+  {"input":"=\rnb\u000bnexport A =\"a\\nb\" = a#b\né: 'q'\r\n","values":[["nb\u000bnexport A","a\nb"]],"findings":[[2,"skipped-line"]]},
+  {"input":"X-1=a b\n''b= :\r:nA\n","values":[["''b","::nA"],["X-1","a b"]],"findings":[]},
+  {"input":"_\\éé\n\n:é:\n- é\"\n =ü✓\r\nA B =a#b","values":[["A B","a"]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"#export \\n\nA\r_': 'a\\nb'\r=\n\"\\\\\"\n\\n:﻿\n1N:$V\n\n\r\n","values":[["A_': 'a\\nb'",""]],"findings":[[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":":$V#c\n\nX-1:'l1\nl2' x:\"q\"\r  # c\n","values":[],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"= éexport 1﻿#\r \nk.v=\n\\\n k.v:\n","values":[["k.v",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"\t1N= 'q'A B:\"l1\nl2\"A B: 'l1\nl2'","values":[["1N","q"]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"B: 'a\\nb'\texport:\"a\\nb\"\nA B = x  x\nexport: a #b\n   \ré=v\n","values":[["A B","x  x"],["é","v"]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"﻿# c   \n\"\\n\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"A:'un\nA B =\"a\\nb\"\tX-1 = \"x\"y","values":[["A B","a\nb"]],"findings":[[1,"skipped-line"]]},
+  {"input":"  # c\nX-1: \"\\\\\"B: \"q\"\n.`.export n:1=-1\n'=1`\u000b b\r\n","values":[["'","1`\u000b b"],[".`.export n:1","-1"]],"findings":[[2,"skipped-line"]]},
+  {"input":"=\\\u000b","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":" A B=\n\"\\\\\"\n","values":[["A B",""]],"findings":[[2,"skipped-line"]]},
+  {"input":"﻿é: a#b\r\n\r\n=\n=__","values":[["",""]],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"-\\n\nexport  export 1.'=A\r\nexport=\n\"q\"X-1 = ü✓\nB: \r\n é =\n","values":[["\"q\"X-1","ü✓"],["export",""],[" export 1.'","A"],["é",""]],"findings":[[1,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"\\.\\-\n\n# \r.b-.='X-1=ü✓\nA B: $V\r\n","values":[],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"X-1= 'a\\'b'#c\ré=a b\n\\n\r\n\r\nexport\t=\"l1\nl2\"\r\n# c\n","values":[["X-1","a\\"],["export","l1\nl2"]],"findings":[[2,"skipped-line"]]},
+  {"input":"é: \\\nA B=a#b#c\n :#\\n\t:﻿\u000bB= \"a\\\"b\" # c\r1﻿# c\r","values":[[":#\\n\t:﻿\u000bB","a\\"],["A B","a"]],"findings":[[1,"skipped-line"]]},
+  {"input":"B=\"\\\\\" # c\nk.v=\"l1\nl2\"  1N=\n\"a\\nb\"\né='un\r\n","values":[["B","\\\\"],["k.v","l1\nl2"],["é","'un"]],"findings":[[4,"skipped-line"]]},
+  {"input":"B= a b\n1N=\na b","values":[["1N",""],["B","a b"]],"findings":[[3,"skipped-line"]]},
+  {"input":"\t \n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"= \"a\\nb\"\r\n=export export _\r\n\u000b\tA = ü✓\n export \u000bn=A","values":[["\u000b\tA","ü✓"],[" export \u000bn","A"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"bexport \n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"   \r \rn﻿\"=\r\n\r\n.\nX-1 = 'l1\nl2'\rexport: \"a\" # c\n","values":[["X-1","l1\nl2"],[" n﻿\"",""]],"findings":[[3,"skipped-line"]]},
+  {"input":"export export =a b\r\n","values":[["export","a b"]],"findings":[]},
+  {"input":"export A B= 'q'\n é =\"a\\nb\"\r\né\"=A\n\n","values":[["A B","q"],["é","a\nb"],["é\"","A"]],"findings":[]},
+  {"input":"=$V\r \\n\"b\t\r","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"\\n\n# c\n   \nexport\tB =\r\n\nexport=\n\"l1\nl2\"\n","values":[["export",""],["export\tB",""]],"findings":[[1,"skipped-line"],[7,"skipped-line"],[8,"skipped-line"]]},
+  {"input":"   \n","values":[],"findings":[]},
+  {"input":"\nk.v =\"q\"\n1N:'a\\'b'\r\n","values":[["k.v","q"]],"findings":[[3,"skipped-line"]]},
+  {"input":"\r'﻿_A B: 'a\\nb'\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"é\"B=\n\n-\n'_ é\n","values":[["é\"B",""]],"findings":[[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export=\"l1\nl2\"\n\nAnn\nexport \\n ﻿\\nA\"\r:é 1\t\r\r\\néé'\r\n","values":[["export","l1\nl2"]],"findings":[[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"A= \"a\\\"b\"\r\n","values":[["A","a\\"]],"findings":[]},
+  {"input":"b1`\nA B=\n\"l1\nl2\"\nk.v =\"x\"y\r\nB = \\ # c\r","values":[["A B",""],["B","\\"],["k.v","x"]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"# c\nb\\n'né=b: #","values":[["b\\n'né","b: "]],"findings":[]},
+  {"input":"A=\n\"q\" x\ré\r\né﻿=export \"\r\nexport n\nX-1 = 'l1\nl2'A = $V\r","values":[["A",""],["X-1","l1\nl2"],["é﻿","export \""]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export\té = ü✓\n\u000bexport ﻿=-b\r\nA'\nX-1: 'q'\n","values":[["\u000bexport ﻿","-b"],["export\té","ü✓"]],"findings":[[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"﻿\té=\n'un\r\n","values":[["﻿\té",""]],"findings":[[2,"skipped-line"]]},
+  {"input":" .-\r\n﻿\r\n\n\n=\u000b\"`'.A\rA B:\"a\" # c\ré: \"l1\nl2\"\rexport=a #b x\r\n","values":[["l2\"export","a"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"export= \\ x\r\n# c\"\r\n#\\\nA B=\n\nk.v= \"\\\\\"","values":[["A B",""],["export","\\ x"],["k.v","\\\\"]],"findings":[]},
+  {"input":"   X-1 = \"x\"y\\_﻿\\n﻿`export -=\n","values":[["X-1","x"]],"findings":[]},
+  {"input":"é=v\nk.v=\n\"l1\nl2\"\r\n:=n#\n\r\n\n﻿1 _\r.\t`=::_ export -\n","values":[[":","n"],["k.v",""],["é","v"],["﻿1 _.\t`","::_ export -"]],"findings":[[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"=A#'export  -\r\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"A:a b  \rexport  = \"x\"y\\_.\u000bn\"\n","values":[["A:a b  export","x"]],"findings":[]},
+  {"input":" A=\n`q`\n\r\nn `\né.b=\rb\n","values":[["A",""],["é.b","b"]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"\tk.v: \"q\"\n= =\n \\n\"\nA\n","values":[[" ",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"X-1=a b\nexport\tk.v =\"un\nA:'a\\nb' # c\rX-1= \"a\" # c\ré= 'a\\'b'\n","values":[["X-1","a b"],["export\tk.v","un\nA:'a\nb' # cX-1= "]],"findings":[]},
+  {"input":" export 1 export \nb=\u000b\r\nb\\\\nA\r\n\\é\n","values":[["b","\u000b"]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"  # c\r\n","values":[],"findings":[]},
+  {"input":"X-1 = a b\n\n-.-.\r\n= \\n\n\\nAnn=\r\n﻿\n bexport é\\#_export \n","values":[["X-1","a b"],["\\nAnn",""]],"findings":[[3,"skipped-line"],[4,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"é = a #b\n\\nén\\'=\r\nexport=\n'l1\nl2'B=ü✓k.v:\"q\"\n","values":[["\\nén\\'",""],["export",""],["l2'B","ü✓k.v:\"q\""],["é","a"]],"findings":[[4,"skipped-line"]]},
+  {"input":"\n","values":[],"findings":[]},
+  {"input":"-:n '1 \t =\r\n:1\n1\t A'\u000b \n\" \r\n","values":[["-:n '1 ",""]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"A= 'a\\nb'\n\r\r\n \u000b\r\n﻿=A\n\n","values":[["A","a\\nb"],["﻿","A"]],"findings":[[3,"skipped-line"]]},
+  {"input":"X-1=\n'l1\nl2'\r","values":[["X-1",""]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":" k.v: 'a\\nb'  \r\n\n\r\n\rexport n\\né\r\n","values":[],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"é:'un\n   \r\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"# c\n","values":[],"findings":[]},
+  {"input":"export \r\nexport  ","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"export:a b\n\\#=A\n =\n\r\nk.v =  x #:﻿\n\\n \r\n","values":[["\\#","A"],["k.v","x"],[" ",""]],"findings":[[1,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"1N=\n\"un\nexport= \"q\"\r# é -:\r","values":[["1N",""],["export","q"]],"findings":[[2,"skipped-line"]]},
+  {"input":"k.v=\na b","values":[["k.v",""]],"findings":[[2,"skipped-line"]]},
+  {"input":"X-1=a b\nexport =\"un\rA=\n\"un\ré:v\r","values":[["X-1","a b"],["export","unA=\n"]],"findings":[]},
+  {"input":"é:`q`\n=\"a\" # c\n-\r\n\nexport .\r\nb﻿-\\ é\r= \"x\"y\n","values":[["b﻿-\\ é","x"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"A = \"a\\nb\"\r# c\n1N='un\n1\n","values":[["1N","'un"],["A","a\nb"]],"findings":[[3,"skipped-line"]]},
+  {"input":"A B=\na b\rA B = `q`\nexport\tk.v= `q`\n","values":[["A B",""],["a bA B","q"],["export\tk.v","q"]],"findings":[]},
+  {"input":" - :A\n\n\nk.v = v#c\r#\"\r\n-1=\n\nexport:v\r\n","values":[["-1",""],["k.v","v"]],"findings":[[1,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"\r\r\n  # c\nbb1\t\n1=énA\r","values":[["1","énA"]],"findings":[[3,"skipped-line"]]},
+  {"input":"A B=\na#b\r\n \t\n1N: a#b\r\nexport=\n\\\n\r\n_export export   \r \n","values":[["A B",""],["export",""]],"findings":[[2,"skipped-line"],[4,"skipped-line"],[6,"skipped-line"],[8,"skipped-line"]]},
+  {"input":"1N=v#c\n   \n","values":[["1N","v"]],"findings":[]},
+  {"input":"é = ü✓\n=\\n    \n","values":[["é","ü✓"]],"findings":[[2,"skipped-line"]]},
+  {"input":"\n","values":[],"findings":[]},
+  {"input":"  # c\r\nB =a b\n","values":[["B","a b"]],"findings":[]},
+  {"input":"A\r \r= \"x\"y\n﻿#\\n'A.\n","values":[["A ","x"]],"findings":[[2,"skipped-line"]]},
+  {"input":"A B:\"a\" # c\n - \\n﻿\n\n=.1\n_\n   \r","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"1N: \"l1\nl2\"\r\n\t1N = 'l1\nl2'\nk.v=\n\"\\\\\"\n\tk.v = `q`","values":[["1N","l1\nl2"],["k.v","q"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"export A= `q`\rA B = a b  \n# cexport=\n\n","values":[["A","q"]],"findings":[]},
+  {"input":"  # cexport=\n\"un\nX-1 = \"un\n.:_1export \r \n﻿export  \n\\n\n#\t=\r\n","values":[["X-1","\"un"]],"findings":[[2,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"\"_\r﻿_\n\"\t\rb\u000b\r\n\t=\nexport B: a b # c\n","values":[["",""]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"A:'a\\'b'\n \u000b=\t__","values":[[" \u000b","__"]],"findings":[[1,"skipped-line"]]},
+  {"input":"nA\\\rX-1: 'a\\nb'#c\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"=-A\u000b\\export \u000b:1# =\r\n:' \nn#A=\n B:`q`\n","values":[["-A\u000b\\export \u000b:1# ",""],["n#A",""]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export  = \"a\" # c\n","values":[["export","a"]],"findings":[]},
+  {"input":"\nn\r\u000b\n=\r\n\\n=1N= $V\n﻿\u000bexport : \n`﻿\rA= a#b\n   \n1N=\n  ","values":[["",""],["1N",""],["\\n","1N= $V"],["`﻿A","a"]],"findings":[[2,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"1N= \"\\\\\"\nX-1 =ü✓\nA B= $V\n=1`én=:1N: a#b\r\n","values":[["1N","\\\\"],["1`én",":1N: a"],["A B","$V"],["X-1","ü✓"]],"findings":[]},
+  {"input":"A B= $V\r\nX-1 =\"a\" # c export=\na #b x\nexport =\"a\\nb\"\n.=\n\t:export \u000bA\n","values":[[".",""],["A B","$V"],["X-1","a"],["export","a\nb"]],"findings":[[3,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"export = 'l1\nl2' x\n","values":[["export","l1\nl2"]],"findings":[]},
+  {"input":"`\"export A-\\# c\n' \u000b:\r\n=  \n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"\t1N: \"a\\nb\"\nn\r\n\n\\nb1\r\n1N=\"a\" # c\r\nA B =\"a\" # c\nexport \n=A \n","values":[["1N","a"],["A B","a"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"],[7,"skipped-line"],[8,"skipped-line"]]},
+  {"input":"A B: x \r\n\n#\\n \\n\n#\n\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"`\n_\r=\u000b\n=\n\nA B=\"\\\\\"\n","values":[["",""],["A B","\\\\"],["_","\u000b"]],"findings":[[1,"skipped-line"]]},
+  {"input":"\\n\n# c\r= \"l1\nl2\"\nexport \\  \n`_'\n# c\n_é\r`=\n","values":[["_é`",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"nexport .\r\nAA\"b\r\n:\n -  \n#\r.\r:\"q\"\r\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export\t: \"\\\\\"\r_`_.\\A﻿ b\"\n﻿\t:=\t\"=\nB: \"q\"\n","values":[["﻿\t:","=\nB: "]],"findings":[[1,"skipped-line"]]},
+  {"input":"1N= a b\r \n1N= \"a\" # c\ré = 'unexport = a b\r\nA B:$V\n","values":[["1N","a"]],"findings":[[3,"skipped-line"]]},
+  {"input":"A= \"l1\nl2\"","values":[["A","l1\nl2"]],"findings":[]},
+  {"input":"X-1:'q'é =a#b\n=b\tb\r\n\n\rA\n:_\u000bA.=\n","values":[[":_\u000bA.",""],["X-1:'q'é","a"]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":".-\\né..\\Abn\nB = \"\\\\\"n:\n","values":[["B","\\\\"]],"findings":[[1,"skipped-line"]]},
+  {"input":"\nX-1=\n\"x\"y\r\\-\t\r\n\r\n\t:\n","values":[["X-1",""]],"findings":[[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"1\t=\u000b\nb\\n=\r\n","values":[["1","\u000b"],["b\\n",""]],"findings":[]},
+  {"input":":\"q\"\n=__\r\né﻿ '\r\tn=1\"=\téexport \n\r\n  #`\n   \n1N =$V\n","values":[["1N","$V"],["é﻿ '\tn","1\"=\téexport"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"A B: `q` x1N=\na#b\r\n","values":[["A B: `q` x1N",""]],"findings":[[2,"skipped-line"]]},
+  {"input":"X-1 = a #b#c\r\n\u000b.\u000b.\"\n   \rexport  \t\nA1 \né\n\u000bA\t'_\t ","values":[["X-1","a"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"k.v:  x \né = 'un\r","values":[["é","'un"]],"findings":[[1,"skipped-line"]]},
+  {"input":"_'=\r\n\r\n\n","values":[["_'",""]],"findings":[]},
+  {"input":"A B = v # c\r\n","values":[["A B","v"]],"findings":[]},
+  {"input":"b1export export='a\\'b'\nA = #c\n \\né\"\r\n\r\nA: a b\nA. =﻿","values":[["A",""],["A. ","﻿"],["b1export export","a\\"]],"findings":[[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"X-1: ü✓\n'\\n1\\\"-﻿ export #\r\n=A\r_\u000b\r export _\"","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"'é\u000b\r\n\\nn \n\u000b","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"\tA:'un\r\néé: x \n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"A= \"q\" x\nexport\tB=\na #b\n","values":[["A","q"],["export\tB",""]],"findings":[[3,"skipped-line"]]},
+  {"input":"A B:'a\\nb'#c\r\nA=\n'a\\'b'\r\n","values":[["A",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"=b= \nexport \t﻿export \rA-#'_-export \r#\n","values":[["b"," "]],"findings":[[2,"skipped-line"]]},
+  {"input":"﻿export=\"\\\\\"\r\nX-1 = `q`\r","values":[["X-1","q"],["﻿export","\\\\"]],"findings":[]},
+  {"input":"=\n$V\r- n1A\r\n 1\n1\"\n\r\"1_\r_\" #\r\r","values":[["",""]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"export= x \nA= a #bk.v=\"a\\nb\"\n é= a#b\r\n1N=   é: a#b","values":[["1N","é: a"],["A","a"],["export","x"],["é","a"]],"findings":[]},
+  {"input":"é=\n'l1\nl2'X-1= \"a\\\"b\"\n\r\rn﻿_\n\\n\nA: \"q\"#c\r\nA:'un\n","values":[["l2'X-1","a\\"],["é",""]],"findings":[[2,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"Aexport \n-1-\\=_ \nexport 1N:a#b\r\nA B:v\r\n\r\n\r\n\n \t\rén\u000b\r","values":[["-1-\\","_ "]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[8,"skipped-line"]]},
+  {"input":":= \rA B ='a\\'b'\r﻿\r\nn `b\"export \nX-1=\"a\" # cexport\tA=\nv\n","values":[[":","A B ='a\\'b'﻿"],["X-1","a"]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"X-1=\nv\n","values":[["X-1",""]],"findings":[[2,"skipped-line"]]},
+  {"input":"export k.v= 'q'\né = a b # cA B=\"a\\nb\"\né\r\\nn -\\n-\"","values":[["k.v","q"],["é","a b"]],"findings":[[3,"skipped-line"]]},
+  {"input":"﻿:1\r\n\" ﻿\\n#n= a b\r1N= \"\\\\\"\nexport\tA = 'a\\'b'\n# c\n","values":[["\" ﻿\\n#n","a b1N= \"\\\\\""],["export\tA","a\\"]],"findings":[[1,"skipped-line"]]},
+  {"input":"-.\r'\n\nn\\n#\r\nB=\"\\\\\"\nB:'a\\'b'\nexport \\\\n=export bnA\n","values":[["B","\\\\"],["\\\\n","export bnA"]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"﻿-﻿1.\tB: $V\n   \n1N: 'l1\nl2'\r= `q`\n","values":[["l2'","q"]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"A=a #b\n'n\n=export ``= n\r  ='a\\'b'\n","values":[["A","a"],["``"," n  ='a\\'b'"]],"findings":[[2,"skipped-line"]]},
+  {"input":"é ='l1\nl2'\né\n","values":[["é","l1\nl2"]],"findings":[[3,"skipped-line"]]},
+  {"input":"b﻿#é:\n\t\t #\r\n=.\n'._﻿\\n=é\r","values":[["'._﻿\\n","é"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":" export:\"\\\\\"\nB: 'a\\'b'\nB = \"a\\nb\"\n =`q`\\n=\\ \n","values":[["B","a\nb"],["`q`\\n","\\ "]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"k.v=\n'a\\'b'\n   \n  # c\r\tA =v\nA B= \"un\r","values":[["A B","\"un"],["k.v",""]],"findings":[[2,"skipped-line"]]},
+  {"input":"\t:n::export \\\n\n\réb\u000b\r\n \né\rA\\n.\r\n .b\r\nA B=\n\\\n","values":[["A B",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"],[8,"skipped-line"]]},
+  {"input":"é = \"x\"y\nA B ='l1\nl2'\rB= a#b\n\n\r","values":[["A B","l1\nl2"],["é","x"]],"findings":[]},
+  {"input":"\rexport é: \r\n1N=\nü✓\n\n= ﻿\tA\r\n\n﻿_\n","values":[["1N",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"1N = $V\né: 'a\\nb'\nA:\"l1\nl2\"#c\r","values":[["1N","$V"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"﻿n=é\r1N:'q'A= \"un  \n\\`\r\n ='l1\nl2'\r\tB=  x \n","values":[["l2'\tB","x"],["﻿n","é1N:'q'A= \"un"]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":".﻿_.\n\n \n\r\nA\r\nexport : \"a\\nb\"","values":[],"findings":[[1,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"export A B=\na bB=\"\\\\\"\r\n\r111-  \r\tX-1=\n\\\n=` export :﻿==﻿\n:_ _=\ré#A\n","values":[["111-  \tX-1",""],[":_ _","é"],["` export :﻿","=﻿"],["a bB","\\\\"],["export A B",""]],"findings":[[4,"skipped-line"]]},
+  {"input":"export=\nv  \n'-\\A\nA\né='l1\nl2'#c\nX-1= ü✓\r\nB:a b\n","values":[["X-1","ü✓"],["export",""],["é","l1\nl2"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[8,"skipped-line"]]},
+  {"input":"A:'a\\nb'\n\n1=\r é\n \n\\ \r","values":[["1","é"]],"findings":[[1,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"export\tX-1 = \"a\\nb\"\r","values":[["export\tX-1","a\nb"]],"findings":[]},
+  {"input":"k.v = 'a\\nb'\r\n=n\t.\r\n`\n= $V\nA=\n$V\r","values":[["A",""],["k.v","a\\nb"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"X-1= \"a\" # c\r","values":[["X-1","a"]],"findings":[]},
+  {"input":"export=\r\n","values":[["export",""]],"findings":[]},
+  {"input":"export= `q`\r   \r-export #b\u000bn=A1N='q'\n_\r\n_:A\r\nexport \\n\n","values":[["export","q"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":".﻿\r\n:AA\r\n=\n\\'\n\\n':\nX-1 ='a\\nb'\n export =v\r","values":[["",""],["X-1","a\\nb"],["export","v"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"é\r\n\n  ﻿\né = \"x\"y\n","values":[["é","x"]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"1N:\"q\"","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"=\n\"\\\\\"\n","values":[["",""]],"findings":[[2,"skipped-line"]]},
+  {"input":"X-1='l1\nl2'\r\nA B = \"a\" # c\r﻿﻿=﻿\n\\n\rexport k.v:  # c\nB=\n\\\n","values":[["A B","a"],["B",""],["X-1","l1\nl2"]],"findings":[[4,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"  # c\r1N=  x export é: 'a\\'b'#c\r","values":[],"findings":[]},
+  {"input":"﻿:\nA\\A\r\nn \r\né=\"a\" # cexport \r\n\u000b\nexport\tA B = 'a\\'b'\n﻿\n","values":[["export\tA B","a\\"],["é","a"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"=\nB =  x \n\r=1=﻿\\-1\n\\n\nexport\tB:\"a\\\"b\"#c\n","values":[["",""],["1","﻿\\-1"],["B","x"]],"findings":[[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"\t\r: `q`\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"\\nA\n   ","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"   \nk.v:\\\rexport = \"a\" # c`\u000b\\né.\n-\u000b_\r","values":[["k.v:\\export","a"]],"findings":[[3,"skipped-line"]]},
+  {"input":"\t=:b﻿\n\n=:﻿\ré\"\r\nb  `\\\r\n\n.\n\t \r\n.#\\nb﻿n-:\u000b\r","values":[],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[6,"skipped-line"],[8,"skipped-line"]]},
+  {"input":" é=\n`q`é =\"a\\nb\"\nk.v: 'a\\nb'","values":[["`q`é","a\nb"],["é",""]],"findings":[[3,"skipped-line"]]},
+  {"input":"X-1 = \n   \n\\\t=\r\nexport \n\\n\t\r\"\r\nB: a b\n","values":[["X-1","\\\t="]],"findings":[[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"-\\n=A B:ü✓","values":[["-\\n","A B:ü✓"]],"findings":[]},
+  {"input":"\r=-\n\t`n.\nB =a #b\r:\"a\\\"b\"\nexport:'l1\nl2'\n","values":[["B","a"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"k.v=a #b\n\r\n# c\nB= \"l1\nl2\"\nk.v= \"x\"y  \n=Aexport : # \r","values":[["B","l1\nl2"],["k.v","x"]],"findings":[[7,"skipped-line"]]},
+  {"input":"A ='a\\nb'\n\n\t","values":[["A","a\\nb"]],"findings":[]},
+  {"input":"B = \"a\\nb\"\nA B: \"l1\nl2\"\tX-1=\"\\\\\"export \nexport\tA=\"un # c\r\n =\n","values":[["",""],["B","a\nb"],["export\tA","\"un # c"],["l2\"\tX-1","\\\\"]],"findings":[[2,"skipped-line"]]},
+  {"input":"﻿\tA B:\"un\né=\n\"q\"\n","values":[["é",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"B =\"a\\\"b\"\nexport = \"a\\\"b\"\n\nX-1= \\\r\n ':\r\n1=\\n\tk.v=a b","values":[["1","\\n\tk.v=a b"],["B","a\\"],["X-1","\\"],["export","a\\"]],"findings":[[5,"skipped-line"]]},
+  {"input":"﻿1N='l1\nl2' # c\n X-1:'un\nA B= \"\\\\\"\r\n","values":[["A B","\\\\"],["﻿1N","l1\nl2"]],"findings":[[3,"skipped-line"]]},
+  {"input":"b\n=#\\= 1é=\n'q'#c\rexport A B=\na#b\rA B: \r","values":[["'q'#cexport A B",""]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"\r\n﻿b \r\n\nX-1 = \"\\\\\"\n","values":[["X-1","\\\\"]],"findings":[[2,"skipped-line"]]},
+  {"input":"X-1=\n'a\\'b'\nk.v: v\n1N =\"a\\nb\"export 1N=\n\"\\\\\"\rA:v\n k.v =a b\n","values":[["1N","a\nb"],["X-1",""],["k.v","a b"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"bA\n-export \"A`\n\r\n\tk.v: a #b\n﻿\r\n1N=\nv\n","values":[["1N",""]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[7,"skipped-line"]]},
+  {"input":" export=﻿export\t1N:\"un  \n`b\r\n`é\n1N=`q`\n","values":[["1N","q"],["export","﻿export\t1N:\"un"]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"X-1=\na b\n","values":[["X-1",""]],"findings":[[2,"skipped-line"]]},
+  {"input":"é: \"unA B = \"a\\nb\"\nB: a b\n B: a#b\nb:-.\u000b\n\n","values":[["é: \"unA B","a\nb"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"\u000b\\n\n\t\n\r\t.1\r = \"x\"y\n:export  é\n","values":[[".1","x"]],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"\r\n","values":[],"findings":[]},
+  {"input":"\n","values":[],"findings":[]},
+  {"input":"  # cA B = 'l1\nl2'\n1N=a #b\n\r1- 1A= \r\n.'\"é\\\n\r","values":[["1- 1A",".'\"é\\"],["1N","a"]],"findings":[[2,"skipped-line"]]},
+  {"input":" \\n``\r\né'\n\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"B=\n\"uné:'a\\'b'  ","values":[["B",""]],"findings":[[2,"skipped-line"]]},
+  {"input":"én﻿ \\n\r\nk.v:\"a\\nb\"  # c\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"'\r\n1N = a b\r1# =: \n=\n'\n","values":[["",""],["1N","a b1"]],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":" 1N=\n\"l1\nl2\" 1N=\"q\"\n# c\n","values":[["1N",""],["l2\" 1N","q"]],"findings":[[2,"skipped-line"]]},
+  {"input":"export:'q'\nexport\té: \"l1\nl2\" x\n\texport:  xA=\n\"x\"y' \u000b\r\n =\"q\"","values":[["export:  xA",""]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"export:\"a\\\"b\"\r\nexport=\"q\"\n","values":[["export","q"]],"findings":[[1,"skipped-line"]]},
+  {"input":"\r\n\\n'-# 1 \r\né`\r\n  \nX-1=\\\n\\nexport \n\t_\t﻿ \rB: 'a\\'b'\n","values":[["X-1","\\"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"﻿export \\=\\n\r\nexport:$V  \n\n1N =\"x\"y\nk.v:'a\\'b'\r\n\\\r","values":[["1N","x"],["﻿export \\","\\n"]],"findings":[[2,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"export ﻿\r\u000b﻿. é\r\n. \u000bB=a b\rexport\tA= 'un\n","values":[[". \u000bB","a bexport\tA= 'un"]],"findings":[[1,"skipped-line"]]},
+  {"input":"  # c\nexport =a b\r\nA ='l1\nl2'\n1N ='l1\nl2'\nB:`q`\n","values":[["1N","l1\nl2"],["A","l1\nl2"],["export","a b"]],"findings":[[7,"skipped-line"]]},
+  {"input":"k.v=\n'l1\nl2'\r","values":[["k.v",""]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"B: `q`\r\nexport A:'q'\n#`\\n'\n\n=#=1: \"\nexport:\"l1\nl2\" x\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"A B = 'a\\'b'\tA=\n'a\\'b'\nA B= 'un\nb'\r\n","values":[["A B","un\nb"]],"findings":[[2,"skipped-line"]]},
+  {"input":"export\té:'a\\'b'\n = \"x\"y\n\u000b\r\nbn_\\n\"\\\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"\"\nexport -\\nexport \n   \nB = \"q\"\nexport é =\n\"\n\tk.v=\"un\né=\n\"q\"#c\rexport:\"a\" # c\n","values":[["B","q"],["export é",""],["k.v","un\né=\n"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"\"\u000b\"\t#\nA=\nvB=\na b\r\n\n\r\n`\n#:é \nB:a #b  # c\n","values":[["A",""],["vB",""]],"findings":[[1,"skipped-line"],[4,"skipped-line"],[7,"skipped-line"],[9,"skipped-line"]]},
+  {"input":"export A B =a b\n .\u000b   export  \\\n","values":[["A B","a b"]],"findings":[[2,"skipped-line"]]},
+  {"input":"export b =\rA=\n\"\\\\\"\n#﻿\nexport .\n\t\nk.v=\"a\\\"b\"A B ='a\\'b'\n","values":[["b","A="],["k.v","a\\"]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":": 'l1\nl2'  \nB = ü✓\nk.v=\n\"a\" # c\rA B: \"l1\nl2\"","values":[["B","ü✓"],["k.v",""]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"X-1:\"a\" # c  \nk.v=a #b","values":[["k.v","a"]],"findings":[[1,"skipped-line"]]},
+  {"input":"X-1= \"\\\\\"\n\t \n","values":[["X-1","\\\\"]],"findings":[]},
+  {"input":"k.v=\n'a\\nb'\r1#1\n   \n\tA B:\"x\"y\n","values":[["k.v",""]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":" = 'un\r\n\u000b=  né\r\n   \n","values":[["\u000b","  né"]],"findings":[[1,"skipped-line"]]},
+  {"input":"﻿\u000b \t\n=\n","values":[["",""]],"findings":[[1,"skipped-line"]]},
+  {"input":" =\u000bA:a b\r\nA B: a #b\nB=`q`","values":[["B","q"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"export  - =b.export \u000bn\nB= \"unexport\tA = a b","values":[["-","b.export \u000bn"],["B","\"unexport\tA = a b"]],"findings":[]},
+  {"input":"k.v=\"a\\\"b\"\r_ 1éé\r\n.\u000b:export  A B:$V\r\n","values":[["k.v","a\\"]],"findings":[[2,"skipped-line"]]},
+  {"input":"B=\n\"a\" # c\né= \"a\\nb\"\n","values":[["B",""],["é","a\nb"]],"findings":[[2,"skipped-line"]]},
+  {"input":"\n\u000b:nn  ':\n\r\n\u000b1#\u000b.\r\\n\t\t\n","values":[],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"1N = \"a\\nb\"","values":[["1N","a\nb"]],"findings":[]},
+  {"input":"k.v= ü✓\r","values":[["k.v","ü✓"]],"findings":[]},
+  {"input":"k.v='q'\r=-﻿\r\r\n__\t\\n1\né ='l1\nl2' x\n \t==n# \r\nA = `q` x\r","values":[["A","q"],["k.v","q"],[" ","=n"],["é","l1\nl2"]],"findings":[[2,"skipped-line"]]},
+  {"input":"A B:\"x\"y\r\nn\t\r\n- b\nX-1=\n\"q\"\n","values":[["X-1",""]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"# c\n1:`\texport 1-﻿\n\n","values":[],"findings":[[2,"skipped-line"]]},
+  {"input":"._\"'\r\n\t\r\nk.v: \n_ -#'\t:\\\t\r\nnéexport _=#\n","values":[["néexport _",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export:'l1\nl2'\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"A:'q'\\n﻿=\u000b\" Aé\n\n   \nk.v =ü✓ x\r\r`'b\r\n._\n","values":[["A:'q'\\n﻿","\u000b\" Aé"],["k.v","ü✓ x`'b"]],"findings":[[5,"skipped-line"]]},
+  {"input":"_ :\r\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"export:a#b # c\n1N =\tA B =\"l1\nl2\"\n\réb_=#\nexport\texport = 'l1\nl2'\n","values":[["1N","A B =\"l1"],["export\texport","l1\nl2"],["éb_",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"X-1 =\"l1\nl2\"\nexport: \"a\" # c\n1N= ü✓\n.\n \né= x \r\n","values":[["1N","ü✓"],["X-1","l1\nl2"],["é","x"]],"findings":[[3,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"A B ='a\\'b'\r\n","values":[["A B","a\\"]],"findings":[]},
+  {"input":"B=a #bb﻿'#export  1A\\ \n\n-\n 1`\n","values":[["B","a"]],"findings":[[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export:$V\nA B =\"\\\\\"  \nA\"A\"b:\nA=\n$V\n﻿\n","values":[["A",""],["A B","\\\\"]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"﻿k.v: \"\\\\\"\rexport \nbexport b\u000b _: ","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"Aé=\n\" \r\n n\rA B=\n`q`A: 'a\\'b'#c\n","values":[["Aé",""],[" nA B",""]],"findings":[[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"A\\nAn1:é\nB=\n'a\\'b'\r","values":[["B",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"\tA B='a\\'b'\n","values":[["A B","a\\"]],"findings":[]},
+  {"input":"A B = `q`","values":[["A B","q"]],"findings":[]},
+  {"input":"\r\n\\n export \t:b\"é= =a #b\r","values":[["\\n export \t:b\"é","=a"]],"findings":[]},
+  {"input":"\nexport = a b\nk.v =\"l1\nl2\"\r","values":[["export","a b"],["k.v","l1\nl2"]],"findings":[]},
+  {"input":"X-1 =\"a\" # c  \r\nexport = 'un\r\n: \"l1\nl2\"\né_export .'\r\n-=export .\nA B=\n\n","values":[["-","export ."],["A B",""],["X-1","a"],["export","un\n: \"l1\nl2\"\né_export ."]],"findings":[]},
+  {"input":"é: ü✓\r\n\tX-1=\nü✓\nB=`q`\n. .:é\r\r﻿\".\nA B= ü✓\n","values":[["A B","ü✓"],["B","q"],["X-1",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":" =a b\r\\nA\\\\n b\r\r\t.\r  \rX-1 = \ré = \"q\"","values":[["a b\\nA\\\\n b\t.  X-1","é = \"q\""]],"findings":[]},
+  {"input":"é=\n x \r\n\u000b\n   \n'\t=\nexport = a #b\n","values":[["'",""],["export","a"],["é",""]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"n\r\nexport\tA=\"q\"\rA B: \\#c\nB=\n\"a\" # c\nexport\tX-1= \"x\"y","values":[["B",""],["export\tA","q"],["export\tX-1","x"]],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"﻿A B=\"\\\\\"\nexport=\n\"x\"y\n=_\n1._\r\nk.v: \"q\"\n","values":[["export",""],["﻿A B","\\\\"]],"findings":[[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"A B='a\\'b'\nexport=\n\"unA\nn\n:\nA\n\nexport: $V\r\nexport: \"un\n","values":[["A B","a\\"],["export",""]],"findings":[[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"],[8,"skipped-line"],[9,"skipped-line"]]},
+  {"input":"1N= `q`B =a b#c\nk.v= \"\\\\\"\n\r\nb=\r\t\r=\n'\n","values":[["1N","q"],["b","="],["k.v","\\\\"]],"findings":[[5,"skipped-line"]]},
+  {"input":"=a b\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"A B=\n\"x\"y\rk.v =\"q\"\r\n.\nAexport \n:\n\u000b_b\n\tA\r\n-\n A= \\\r\n","values":[["\"x\"yk.v","q"],["A","\\"],["A B",""]],"findings":[[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"],[8,"skipped-line"]]},
+  {"input":".é\\n#\r\nn\r\n\nn\nb﻿\\\rexport = 'a\\nb'","values":[["b﻿\\export","a\\nb"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"k.v='a\\nb'\r\nexport:\\\r.\n'_1export \n \r\nA B:'l1\nl2'\r","values":[["k.v","a\\nb"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"A='\t\" export A\nA","values":[["A","'\t\" export A"]],"findings":[[2,"skipped-line"]]},
+  {"input":"     # c\r\\nb ==_\r\n'﻿\\ -export ='n\t\nX-1: 'a\\'b'","values":[["'﻿\\ -export","n\t\nX-1: "]],"findings":[]},
+  {"input":"﻿.\n\n=\r\n\n1N =\"a\" # c\r\\n\n\\\rn\n\n   é`_\"é\r\n\n","values":[["",""],["1N","a"]],"findings":[[1,"skipped-line"],[6,"skipped-line"],[8,"skipped-line"]]},
+  {"input":"# c\r\n\\﻿=\r===A-﻿\n \t 1\"\r","values":[["\\﻿","===A-﻿"]],"findings":[[3,"skipped-line"]]},
+  {"input":" A B=\n'q'\nexport `\n-:\nexport='a\\nb'\nA=a#b\nA=a b\nA = \"a\\nb\"\n","values":[["A","a\nb"],["A B",""],["export","a\\nb"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export =\"a\" # c\nX-1:v\r1N: ü✓\rexport\tA=\n\\","values":[["X-1:v1N: ü✓export\tA",""],["export","a"]],"findings":[[3,"skipped-line"]]},
+  {"input":"=\n'l1\nl2'='\u000b#\u000b﻿\\nn.\n# c\nX-1=\\  \n\"\r\n","values":[["",""],["X-1","\\"],["l2'","'\u000b#\u000b﻿\\nn."]],"findings":[[2,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"A B:\"a\\nb\"\nA B=\na#b\nA B= 'un\nA =ü✓\nexport: 'a\\'b'\rexport= \"a\" # c\r\n","values":[["A B","un\nA =ü✓\nexport: "]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"1N =\"l1\nl2\" x\nexport export =\"a\\nb\"\n# c\r\n`\n`b:1\nX-1 =\"a\\\"b\"\r","values":[["1N","l1\nl2"],["X-1","a\\"],["export","a\nb"]],"findings":[[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"n=\t\r1N: 'un\nexport A B:'l1\nl2'\n﻿\t\t\r \r\n\\n﻿\r\nexport \n\t\t=\u000b b\r\n","values":[["n","1N: 'un"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"B =\"\\\\\"\\nb' ` é\\n\nA\n","values":[["B","\\\\"]],"findings":[[2,"skipped-line"]]},
+  {"input":"\tX-1: \"\\\\\"  # c\r\n\texport:\"\\\\\"\rA =v","values":[["export:\"\\\\\"A","v"]],"findings":[[1,"skipped-line"]]},
+  {"input":"A=\n'un\n\\n'﻿export \n#_\t\r\n:'\u000b\n\r\n =1\r\n\\\n= ﻿","values":[["A",""]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"],[7,"skipped-line"],[8,"skipped-line"],[9,"skipped-line"]]},
+  {"input":" =﻿.1 é:1\r\n\nexport = v\r\n 1N =\"x\"y1N = 'l1\nl2'é=\"a\\\"b\"export X-1 ='un","values":[["1N","x"],["export","v"],["l2'é","a\\"],[" ","﻿.1 é:1"]],"findings":[]},
+  {"input":"\n","values":[],"findings":[]},
+  {"input":"=\u000b.A B=\n'a\\'b'\n-\"\r ==\"#\r1N = x \n","values":[["\u000b.A B",""],["-\" ","=\""]],"findings":[[2,"skipped-line"]]},
+  {"input":"é:'l1\nl2'\"﻿b\\n`\r\n\r\nexport= \r\nX-1 =a#bA B:ü✓\nX-1 =\"x\"y # c\n","values":[["X-1","x"],["export","X-1 =a"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"é=\\  \n\":\r\n_n.é  # c","values":[["é","\\"]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"export\tX-1=  x \r\r1\t\n  ﻿\r\n1﻿\nexport: 'a\\nb'\r\n","values":[["export\tX-1","x 1"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"X-1: 'q' # c\né=\"\\\\\"\r\n","values":[["é","\\\\"]],"findings":[[1,"skipped-line"]]},
+  {"input":"export =\"l1\nl2\"\n 1N= \"\\\\\"\n\"::_\\n.\r","values":[["1N","\\\\"],["export","l1\nl2"]],"findings":[[4,"skipped-line"]]},
+  {"input":"export\té='un\n\n=é\n1A","values":[["export\té","'un"]],"findings":[[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"export:ü✓\nb\r\n=1\u000b\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"\\\n# ﻿`=\n1 \" =1﻿ =\\\rexport=$V\nX-1: 'l1\nl2' # c\n","values":[["1 \" ","1﻿ =\\export=$V"]],"findings":[[1,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"k.v:\"a\" # c\r: \"\\\\\"","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"X-1 =\"a\\\"b\"\nexport: 'un-.﻿:` .=\r","values":[["X-1","a\\"],["export: 'un-.﻿:` .",""]],"findings":[]},
+  {"input":"export A B= \"q\"\n","values":[["A B","q"]],"findings":[]},
+  {"input":" \n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"  -\\n'= 1\r1N= v\nA =v\r\nexport é= 'a\\'b'\r\n","values":[["A","v"],["  -\\n'","11N= v"],["é","a\\"]],"findings":[]},
+  {"input":"B = \"x\"y\nexport A B =a b﻿'\n\t\u000b:1n\t\n","values":[["A B","a b﻿'"],["B","x"]],"findings":[[3,"skipped-line"]]},
+  {"input":"A B=\n\\1N=\n'a\\nb'\n","values":[["A B",""],["\\1N",""]],"findings":[[3,"skipped-line"]]},
+  {"input":"\tk.v='un\rexport =v  \r","values":[["k.v","'unexport =v"]],"findings":[]},
+  {"input":"A =a#b\n1N=\n\"x\"y","values":[["1N",""],["A","a"]],"findings":[[3,"skipped-line"]]},
+  {"input":"B='l1\nl2'B=\"a\\\"b\"\rAn ':\r\nX-1 = `q`\r\nexport=\"a\\\"b\"  ","values":[["B","l1\nl2"],["X-1","q"],["export","a\\"]],"findings":[]},
+  {"input":" \n=\"\t`\r  \nB =v\r\n 1N: \"a\\\"b\"A=`q`=nb\\n\\nb#","values":[["1N: \"a\\\"b\"A","q"],["B","v"]],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":":\"\r\n﻿A\nA=\n\\n\\#'\"\n\"\r\n\"﻿\r\n","values":[["A",""]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"]]},
+  {"input":"X-1= `q`\n","values":[["X-1","q"]],"findings":[]},
+  {"input":".\u000b","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"X-1='a\\'b'\r\n","values":[["X-1","a\\"]],"findings":[]},
+  {"input":"  _\n\r\n\r\nexport\tB=`q`#c'A\r\n\n﻿\nA B =v\r\n1:\n#é\n\u000b\"b\n# c\n","values":[["A B","v"],["export\tB","q"]],"findings":[[1,"skipped-line"],[6,"skipped-line"],[8,"skipped-line"],[10,"skipped-line"]]},
+  {"input":"X-1: \"x\"y\r\n=\n'a\\'b'\n","values":[["",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"=1_﻿","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"B ='a\\nb'\nk.v =  x \nexport B= \"x\"y\n=#\nexport: \"q\"\n","values":[["B","x"],["k.v","x"]],"findings":[[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"  # c\n = a b\n =\"a\\nb\"\r\nA B= \"a\\nb\"\r\n","values":[["A B","a\nb"]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"é= 'l1\nl2'\nA- \\n#A \r\nk.v=\n x \n   B=\n\"un","values":[["B",""],["k.v",""],["é","l1\nl2"]],"findings":[[3,"skipped-line"],[5,"skipped-line"],[7,"skipped-line"]]},
+  {"input":"export \t`\t\nA B: 'a\\'b'\r1N = v\r\nB=\n x \n","values":[["A B: 'a\\'b'1N","v"],["B",""]],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"-export export  1n\r\nA'\r.\r\n:\texport \n﻿\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"é1 -`éA\\ é\r\n","values":[],"findings":[[1,"skipped-line"]]},
+  {"input":"A B='l1\nl2'  \n1N:a#b\nexport= a b\r\n= =ü✓#cA=\"q\"\n","values":[["A B","l1\nl2"],["export","a b"],["ü✓#cA","q"]],"findings":[[3,"skipped-line"]]},
+  {"input":"A=\n'l1\nl2'\n1N = 'unA B = 'q'\né = ü✓\r\nk.v= x\r\\n","values":[["1N","unA B = "],["A",""],["k.v","x\\n"],["é","ü✓"]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":" \r=1\"\\n =#\n=ü✓","values":[[" ","1\"\\n ="]],"findings":[[2,"skipped-line"]]},
+  {"input":"export:a#b\r\nA B: ü✓\n1N:  x  x\né\u000b= \n é.\"b\\nexport ","values":[["é\u000b","é.\"b\\nexport"]],"findings":[[1,"skipped-line"],[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"A =\"x\"y\r\nk.v =\"a\\\"b\"\n1N='a\\'b'\r\n  # c\n#A\\n=\n\n","values":[["1N","a\\"],["A","x"],["k.v","a\\"]],"findings":[]},
+  {"input":":a#b\n\nA#\"é\r\n","values":[],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"=\"a\" # c  \né=\na b\r   \r","values":[["é",""]],"findings":[[1,"skipped-line"],[3,"skipped-line"]]},
+  {"input":"'\"\r\nA B=\"l1\nl2\"#c\nexport A`\\ n﻿\n\"_\n","values":[["A B","l1\nl2"]],"findings":[[1,"skipped-line"],[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"export\tB: x 1N =`q`\n\r\né \nAB= 'un\nA B: a #b # cX-1= 'a\\nb'\r\n","values":[["AB","un\nA B: a #b # cX-1= "],["export\tB: x 1N","q"]],"findings":[[3,"skipped-line"]]},
+  {"input":"bé\"1:_#=A.\r=\u000b=#`\"\r\n=\r\nexport export=a #b\nexport= \"l1\nl2\"","values":[["",""],["bé\"1:_#","A.=\u000b="],["export","l1\nl2"]],"findings":[]},
+  {"input":"export ='un\n`export \n\rb\" \"\n\n\n","values":[["export","'un"]],"findings":[[2,"skipped-line"],[3,"skipped-line"]]},
+  {"input":".-n#  .=export \r\né= v\r\n","values":[[".-n#  .","export"],["é","v"]],"findings":[]},
+  {"input":"k.v =\"l1\nl2\" # c\nA B='a\\nb'\nn﻿=\\=﻿\n\né1\r_\n1\rb\\::\\A B=\na#b\n","values":[["1b\\::\\A B",""],["A B","a\\nb"],["k.v","l1\nl2"],["n﻿","\\=﻿"]],"findings":[[6,"skipped-line"],[8,"skipped-line"]]},
+  {"input":"\\\n:1\u000b\u000b.\r\n","values":[],"findings":[[1,"skipped-line"],[2,"skipped-line"]]},
+  {"input":"k.v= \"l1\nl2\"\r\n\t\t\n﻿:\n\"1\r\n ﻿\n: \\A\u000b_\n\nb'\n ='\\:export \n","values":[["k.v","l1\nl2"],[" ","'\\:export"]],"findings":[[4,"skipped-line"],[5,"skipped-line"],[6,"skipped-line"],[7,"skipped-line"],[9,"skipped-line"]]},
+  {"input":"A B= \"l1\nl2\"\nk.v:ü✓ x\r1N =\"l1\nl2\"A=\na #b\né=\"x\"y\n","values":[["A B","l1\nl2"],["k.v:ü✓ x1N","l1\nl2"],["é","x"]],"findings":[[5,"skipped-line"]]},
+  {"input":"_Ab\u000b\r\r\nexport k.v =\"\\\\\":\r``\n n﻿1\\n\r1N=\n'un  \r","values":[["k.v","\\\\"],[" n﻿1\\n1N",""]],"findings":[[1,"skipped-line"],[4,"skipped-line"]]},
+  {"input":"# c\nA=\"a\\nb\"\r\n\n- \"\t\t","values":[["A","a\nb"]],"findings":[[4,"skipped-line"]]},
+  {"input":"A=\r:\r =b Aexport \"﻿﻿\r\n\nA: \"x\"y\n","values":[["A",": =b Aexport \"﻿﻿"]],"findings":[[3,"skipped-line"]]},
+  {"input":"  # c\ré:\\\n\n\n\"\n_A\r\n","values":[],"findings":[[4,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"\n=1\n=\t﻿\r\n=\\\r = ü✓\n.é\tbé\t\r\n","values":[["\\","ü✓"]],"findings":[[2,"skipped-line"],[3,"skipped-line"],[5,"skipped-line"]]},
+  {"input":"A= \"un\nA B= a b\nexport ='a\\'b'\nb=\t\\\r\n","values":[["A","\"un"],["A B","a b"],["b","\\"],["export","a\\"]],"findings":[]},
+  {"input":"1","values":[],"findings":[[1,"skipped-line"]]}
+ ]
+}

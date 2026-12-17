@@ -1,0 +1,9 @@
+{
+ "dialect": "node-parseenv",
+ "reference": "node:util.parseEnv",
+ "node": "v22.23.4",
+ "values": [
+  ["app.db.url","postgres://user:fake@host:5432/db?x=1"]
+ ],
+ "findings": []
+}

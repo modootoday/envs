@@ -1,0 +1,12 @@
+{
+ "dialect": "dotenv16",
+ "reference": "dotenv@16.3.1",
+ "node": "v22.23.4",
+ "values": [
+  ["__proto","1"],
+  ["_proto_","4"],
+  ["constructor","2"],
+  ["prototype","3"]
+ ],
+ "findings": []
+}

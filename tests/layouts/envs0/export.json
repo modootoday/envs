@@ -1,0 +1,17 @@
+{
+ "dialect": "envs0",
+ "reference": "@modootoday/envs@0.6.0",
+ "node": "v22.23.4",
+ "ok": true,
+ "values": [
+  ["A","1"],
+  ["B","2"],
+  ["C","3"]
+ ],
+ "findings": [],
+ "entries": [
+  ["A",1,1,"bare",true],
+  ["B",2,2,"bare",true],
+  ["C",3,3,"bare",true]
+ ]
+}

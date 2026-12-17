@@ -274,6 +274,7 @@ name = "envs-ingest"
 version = "1.0.0-alpha.0"
 dependencies = [
  "envs-core",
+ "zeroize",
 ]
 
 [[package]]
