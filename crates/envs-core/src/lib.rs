@@ -3,6 +3,7 @@
 
 pub mod cbor;
 pub mod op;
+pub mod rules;
 
 /// Version of the envs engine, shared by every binary built from this workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
