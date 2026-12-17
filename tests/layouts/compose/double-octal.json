@@ -10,5 +10,6 @@
    "A\\\\12\\400"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "compose-go v2.18.0"
 }

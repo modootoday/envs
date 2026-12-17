@@ -29,6 +29,13 @@ pub enum FindingCode {
     NulByte,
     /// Compose raw format: a line of 64 KiB or more, which fails the whole file.
     LineTooLong,
+    /// Compose: a `$` that does not start a valid template, which fails the whole file.
+    InvalidTemplate,
+    /// systemd: a file of 64 MiB minus one byte or more, which fails to load.
+    FileTooLarge,
+    /// systemd: an assignment longer than the smallest `ARG_MAX` allows; whether systemd
+    /// keeps it depends on the host, so envs refuses it.
+    AssignmentTooLong,
     /// envs could not confirm how the reference reads this input, so it refuses it.
     Unconfirmed,
 }
@@ -50,6 +57,9 @@ impl FindingCode {
             Self::InvalidLine => "invalid-line",
             Self::NulByte => "nul-byte",
             Self::LineTooLong => "line-too-long",
+            Self::InvalidTemplate => "invalid-template",
+            Self::FileTooLarge => "file-too-large",
+            Self::AssignmentTooLong => "assignment-too-long",
             Self::Unconfirmed => "unconfirmed",
         }
     }

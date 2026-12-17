@@ -3,6 +3,11 @@
 Reference: `Parse` in direnv v2.38.2 (`pkg/dotenv/parse.go`), used by `dotenv` and
 `dotenv_if_exists` in an `.envrc`. The conformance cases are in `tests/layouts/direnv-dotenv/`.
 
+The expected values of these cases are typed by hand from the cited reference lines, then
+read by a harness that runs the reference at its pinned tag; a case carries `verified` with
+that tag when the harness agrees. A generator for these dialects, like the one for the
+JavaScript dialects, arrives in a later release.
+
 envs reports the value direnv hands to expansion: `$VAR` and `${VAR:-default}` are kept as
 written in unquoted and double-quoted values. Expansion is a separate, later stage.
 
@@ -21,6 +26,13 @@ lines. Each line must match this pattern, where `\s` is `[\t\n\f\r ]` and `\w` i
 - An unquoted value stops at whitespace or `#`. `A=1#c` is `1`, `A=#x` is empty, and
   `A=x y` fails.
 - `export` followed by whitespace is dropped; `export=1` assigns the key `export`.
+- Go's regular expressions pick the match a backtracking engine would, and the quoted
+  alternatives are greedy: a quoted value ends at the last quote of its kind after which
+  only whitespace and an optional comment remain. `A='a' 'b'` is `a' 'b`, `A='x' # 'c'` is
+  `x' # 'c`, and `A="say \"hi\""` is `say "hi"`. When no such quote exists, the unquoted
+  alternative is tried, so `A='x'y` is `'x'y`.
+- `\s` and `\w` are ASCII only. A UTF-8 byte order mark at the start of the file is text,
+  so the first line fails, unless it opens a multi-line value, which is then dropped.
 
 ## Multi-line values
 
@@ -43,15 +55,8 @@ A later assignment of the same key wins.
 
 ## Refusals
 
-envs refuses where direnv fails (`invalid-line`, `unterminated-quote`), and where envs cannot
-confirm direnv's reading (`unconfirmed`):
-
-- a UTF-8 byte order mark at the start of the file;
-- a quoted value whose rest of line holds its quote character more than once, such as
-  `A='a' 'b'` or `A="say \"hi\""`, where the reading depends on how the regular expression
-  engine picks among closing quotes.
-
-A file that is not UTF-8 is refused.
+envs refuses where direnv fails (`invalid-line`, `unterminated-quote`). A file that is not
+UTF-8 is refused.
 
 ## Writing
 

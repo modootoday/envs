@@ -10,5 +10,6 @@
    ""
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "docker/cli v29.10.2 kvfile"
 }

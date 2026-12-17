@@ -5,6 +5,11 @@ Reference: `parse_env_file_internal` in systemd v262.2 (`src/basic/env-file.c`),
 (`src/basic/env-util.c`, `src/core/execute.c`). The conformance cases are in
 `tests/layouts/systemd/`.
 
+The expected values of these cases are typed by hand from the cited reference lines, then
+read by a harness that runs the reference at its pinned tag; a case carries `verified` with
+that tag when the harness agrees. A generator for these dialects, like the one for the
+JavaScript dialects, arrives in a later release.
+
 ## Grammar
 
 The file is read character by character. Whitespace is space, tab, CR and LF; a line ends at
@@ -22,22 +27,29 @@ CR or LF, so CRLF, a lone CR and LF all end lines.
   - **double-quoted**: up to the next `"`, across lines. A backslash before `"`, `\`, a
     backtick or `$` yields that character; before LF it joins the lines; before anything
     else it is kept.
+- After a closing quote, whitespace is skipped and the value goes on: another quote opens a
+  new quoted part, and any other character starts an unquoted part. The parts are joined,
+  so `A='a'b` is `ab`, `A="a" 'b'` is `ab` and `A="x" # c "y"` is `x# c "y"`.
 - A quote left open at the end of the file still yields its value, up to the end.
 - No variable expansion happens in an `EnvironmentFile=`.
 
 A variable name must be ASCII letters, digits and `_`, not starting with a digit. An assignment
-with any other name (including `export A=1`, whose key is `export A`) is dropped; envs records
-`invalid-key` and keeps the line. A later assignment of the same key wins.
+with any other name (including `export A=1`, whose key is `export A`, and a key that starts
+with a UTF-8 byte order mark) is dropped; envs records `invalid-key` and keeps the line. A
+later assignment of the same key wins.
 
 ## Refusals
 
 - A NUL byte fails the read (`nul-byte`).
-- envs cannot confirm, and refuses as `unconfirmed`, a UTF-8 byte order mark at the start of
-  the file and any text after a closing quote, such as `A='a'b` or `A="a" 'b'`, which the
-  reference would concatenate.
-- A file that is not UTF-8 is refused; systemd skips only the assignments that are not.
+- A file of 64 MiB minus one byte or more fails the read (`file-too-large`).
+- An assignment whose `key=value` text is longer than 131071 bytes passes systemd's check only
+  where `ARG_MAX` is larger than its 128 KiB minimum; otherwise systemd drops it, and the
+  earlier value of the same key with it. envs refuses it (`assignment-too-long`).
+- A file that is not UTF-8 is refused, as systemd refuses the whole file: its assignment
+  callback rejects a key or value that is not UTF-8, and the error ends the load.
 
 ## Writing
 
 Unquoted values escape backslashes. A value with a line break, or leading or trailing
-whitespace, is written in quotes.
+whitespace, is written in quotes. A value joined from several parts is rewritten whole, in
+the plainest style that reads back, and the edit records `quote-style-changed`.

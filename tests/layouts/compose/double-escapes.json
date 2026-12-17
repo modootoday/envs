@@ -10,5 +10,6 @@
    "a\nb\tc\\d\"e"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "compose-go v2.18.0"
 }

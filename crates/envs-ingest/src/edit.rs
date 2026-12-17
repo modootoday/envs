@@ -55,7 +55,8 @@ enum Rejection {
 
 impl Document {
     /// Sets a key. An existing key gets only its winning value rewritten, in the same quote
-    /// style when that reads back, else in the plainest style that does, with a finding.
+    /// style when that reads back, else in the plainest style that does, with a finding. A
+    /// value joined from several parts is always rewritten in the plainest style, with a finding.
     /// A new key is appended as a line at the end of the file.
     ///
     /// # Errors
@@ -64,11 +65,13 @@ impl Document {
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), EditError> {
         let before = self.snapshot();
         if let Some(entry) = self.get(key) {
-            let current = entry.quote;
+            // A value joined from several parts has no single style to keep.
+            let current = (!entry.concatenated).then_some(entry.quote);
             let span = entry.value_span.clone();
             let line = entry.lines.first;
-            let order =
-                std::iter::once(current).chain(PLAINEST.into_iter().filter(|s| *s != current));
+            let order = current
+                .into_iter()
+                .chain(PLAINEST.into_iter().filter(|s| Some(*s) != current));
             for style in order {
                 let Some(spelling) = spell(self.dialect, style, value) else {
                     continue;
@@ -79,7 +82,7 @@ impl Document {
                 }];
                 if let Ok(next) = self.accept(&splices, &before, key, Some(value)) {
                     self.replace_with(next);
-                    if style != current {
+                    if Some(style) != current {
                         self.edit_findings.push(Finding {
                             line,
                             code: FindingCode::QuoteStyleChanged,

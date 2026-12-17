@@ -6,6 +6,7 @@
  "ok": false,
  "values": [],
  "findings": [],
+ "verified": "compose-go v2.18.0",
  "error": [
   2,
   "unterminated-quote"

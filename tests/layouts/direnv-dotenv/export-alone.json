@@ -6,6 +6,7 @@
  "ok": false,
  "values": [],
  "findings": [],
+ "verified": "direnv v2.38.2",
  "error": [
   1,
   "invalid-line"

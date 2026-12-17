@@ -10,5 +10,6 @@
    "'x'y"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "direnv v2.38.2"
 }

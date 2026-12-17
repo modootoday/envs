@@ -4,9 +4,15 @@ Reference: the dotenv parser of compose-go v2.18.0 (`dotenv/parser.go`, `dotenv/
 which Docker Compose uses for `.env` files and for `env_file` entries in the default format.
 The conformance cases are in `tests/layouts/compose/`.
 
+The expected values of these cases are typed by hand from the cited reference lines, then
+read by a harness that runs the reference at its pinned tag; a case carries `verified` with
+that tag when the harness agrees. A generator for these dialects, like the one for the
+JavaScript dialects, arrives in a later release.
+
 envs reads a file the way that parser does, up to the point where compose-go hands a value to
 interpolation. A value envs reports is that text: `$VAR`, `${VAR:-default}` and `$$` are kept
-as written. Interpolation is a separate, later stage.
+as written. Interpolation is a separate, later stage, but its syntax is checked here (see
+Templates), because compose-go interpolates while it parses.
 
 ## Statements
 
@@ -20,8 +26,10 @@ as written. Interpolation is a separate, later stage.
   inside it are skipped while scanning but stay in the key, except that trailing whitespace is
   trimmed. A key with a space in it fails; a key with a tab in it does not.
 - Key characters are ASCII letters and digits, `_`, `.`, `-`, `[` and `]`. Any other ASCII
-  character fails the file. A non-ASCII character is refused by envs (`unconfirmed`): the
-  reference accepts Unicode letters and numbers, and envs does not carry those tables.
+  character fails the file (`invalid-key`), and so does a non-ASCII character that is neither
+  a letter nor a number, such as U+FEFF. A non-ASCII letter or number is refused by envs
+  (`unconfirmed`): the reference accepts them by Go's Unicode tables, which envs does not
+  carry.
 - A key followed by a line break, or by the end of the file, takes its value from the
   environment. envs records `inherited-key` and keeps the line.
 
@@ -45,11 +53,29 @@ After the separator, spaces and tabs (not line breaks) are skipped.
 
 A later assignment of the same key wins.
 
+## Templates
+
+compose-go substitutes unquoted and double-quoted values (after escapes) as it reads them;
+single-quoted values are not substituted. A substitution whose syntax no environment can
+satisfy fails the file, and envs refuses it as `invalid-template`:
+
+- `$$` is a literal `$`; `$` followed by a name (`_` or an ASCII letter, then those or
+  digits) is a variable; `$` followed by anything else, such as `$1` or `$ `, stays as text.
+- `${` must be followed by a name and then `}`, or by a name, one of `:-`, `-`, `:+`, `+`,
+  `:?`, `?`, and text up to the last `}` on the line. `${B`, `${}` and `${A:x}` fail.
+- The text after the operator is itself a template, and is checked too, though compose-go
+  reads it only when the variable is unset, empty or set, depending on the operator.
+
+A required variable (`${B:?message}`) fails only when the environment lacks it; envs reads
+it as text, and checks it with expansion. Defaults nested more than 16 deep are refused as
+`unconfirmed`.
+
 ## Refusals
 
 envs refuses the file where compose-go fails (empty key, key with a space, bad key character,
-unterminated quote) and where envs cannot confirm the reading (`unconfirmed`: a non-ASCII key
-character). A file that is not UTF-8 is refused, though compose-go reads some such files.
+unterminated quote, template syntax) and where envs cannot confirm the reading (`unconfirmed`:
+a non-ASCII letter or number in a key, or defaults nested too deep). A file that is not UTF-8
+is refused, though compose-go reads some such files.
 
 ## Writing
 

@@ -58,6 +58,69 @@ fn large_inputs_parse_in_linear_time() {
     println!("{}", report.join("\n"));
 }
 
+/// Shapes each strict dialect accepts, so the bound holds on the paths that read values.
+fn accepted_shapes() -> Vec<(Dialect, &'static str, String)> {
+    vec![
+        (
+            Dialect::Compose,
+            "templates with defaults",
+            repeat("A=", "${B:-x}", "\n"),
+        ),
+        (
+            Dialect::Compose,
+            "escaped quotes",
+            repeat("A='", "\\'", "'\n"),
+        ),
+        (
+            Dialect::ComposeRaw,
+            "long lines",
+            repeat("", &format!("A={}\n", "x".repeat(4000)), ""),
+        ),
+        (
+            Dialect::DirenvDotenv,
+            "quotes and hashes",
+            repeat("A='", "#'", "x\n"),
+        ),
+        (
+            Dialect::DirenvDotenv,
+            "spaced quotes",
+            repeat("A='", " '", "\n"),
+        ),
+        (
+            Dialect::DirenvDotenv,
+            "multi-line value",
+            repeat("A='", "x\n", "'\n"),
+        ),
+        // One systemd assignment may not pass 128 KiB, so these shapes repeat short ones.
+        (
+            Dialect::Systemd,
+            "joined parts",
+            repeat("", "A='a' \"b\"c d\n", ""),
+        ),
+        (
+            Dialect::Systemd,
+            "continued lines",
+            repeat("", "A=a\\\nb\n", ""),
+        ),
+    ]
+}
+
+#[test]
+fn strict_dialects_accept_large_shapes_in_linear_time() {
+    let mut report = Vec::new();
+    for (dialect, name, input) in accepted_shapes() {
+        let started = Instant::now();
+        let doc = dialect.parse(input.as_bytes());
+        let took = started.elapsed();
+        let doc = doc.unwrap_or_else(|e| panic!("{dialect:?} {name}: {e}"));
+        assert_eq!(doc.to_bytes().len(), input.len());
+        assert!(doc.get("A").is_some(), "{dialect:?} {name}");
+        report.push(format!("{dialect:?} {name}: {took:?}"));
+        assert!(took < BOUND, "{dialect:?} {name} took {took:?}");
+    }
+    println!("{}", report.join("\n"));
+}
+
 #[test]
 fn removing_a_key_repeated_on_every_other_line_stays_linear() {
     let mut report = Vec::new();

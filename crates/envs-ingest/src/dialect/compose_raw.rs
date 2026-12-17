@@ -77,6 +77,7 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
                     key: key.to_owned(),
                     value: Zeroizing::new(text[value_start..token_end].to_owned()),
                     quote: QuoteStyle::Bare,
+                    concatenated: false,
                     exported: false,
                     lines: LineSpan {
                         first: line,

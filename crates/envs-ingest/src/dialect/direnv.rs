@@ -1,7 +1,7 @@
 //! direnv dotenv: a port of `Parse` in direnv v2.38.2 pkg/dotenv/parse.go, with its `LINE`
 //! regex walked by hand. A value is the text direnv hands to expansion; a single-quoted
-//! value is final. A leading BOM, and a quoted value holding its quote more than once, are
-//! refused: how direnv reads them was not confirmed.
+//! value is final. Go's regexp is leftmost-first, so a quoted value ends at the last quote
+//! that leaves only whitespace and a comment after it.
 
 use std::ops::Range;
 
@@ -54,9 +54,6 @@ struct Captured {
     value: Range<usize>,
 }
 
-/// Why the regex walk stopped without a verdict.
-struct Unconfirmed;
-
 /// One line, or the lines of a multi-line value joined with LF as direnv joins them, with
 /// the source offset of each byte and one past the end.
 struct Joined {
@@ -71,9 +68,6 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
         line: index.line_of(at),
         code,
     };
-    if text.starts_with('\u{FEFF}') {
-        return Err(refuse(0, FindingCode::Unconfirmed));
-    }
     let mut entries = Vec::new();
     let mut regions = Vec::new();
     let mut findings = Vec::new();
@@ -90,9 +84,7 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
                 let last = segs[segs.len() - 1].clone();
                 let span = line_start(src, first, Terminators::Crlf)
                     ..line_end(src, last.end - 1, Terminators::Crlf);
-                let line = capture(&joined.text)
-                    .map_err(|Unconfirmed| refuse(first, FindingCode::Unconfirmed))?;
-                if let Line::Assign(c) = line {
+                if let Line::Assign(c) = capture(&joined.text) {
                     entries.push(entry(&joined, &index, span, &c, last.start));
                 } else {
                     // A multi-line value the regex does not match is dropped without an error.
@@ -113,9 +105,7 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
         let joined = join(src, std::slice::from_ref(&seg));
         let span = line_start(src, seg.start, Terminators::Crlf)
             ..line_end(src, seg.end - 1, Terminators::Crlf);
-        match capture(&joined.text)
-            .map_err(|Unconfirmed| refuse(seg.start, FindingCode::Unconfirmed))?
-        {
+        match capture(&joined.text) {
             Line::NoMatch => return Err(refuse(seg.start, FindingCode::InvalidLine)),
             Line::Blank => {}
             Line::Assign(c) => entries.push(entry(&joined, &index, span, &c, seg.start)),
@@ -207,35 +197,37 @@ enum Line {
     Assign(Captured),
 }
 
-fn capture(s: &[u8]) -> Result<Line, Unconfirmed> {
+fn capture(s: &[u8]) -> Line {
+    let lf = s.iter().rposition(|b| *b == b'\n');
     let i = skip_space(s, 0);
     if i == s.len() {
-        return Ok(Line::Blank);
+        return Line::Blank;
     }
     if s[i] == b'#' {
         // The dot of #.* stops at LF, and no key starts with #.
-        if s[i..].contains(&b'\n') {
-            return Ok(Line::NoMatch);
+        if lf.is_some_and(|l| l > i) {
+            return Line::NoMatch;
         }
-        return Ok(Line::Blank);
+        return Line::Blank;
     }
     if s[i..].starts_with(b"export") && s.get(i + 6).is_some_and(|b| is_space(*b)) {
         let k = skip_space(s, i + 6);
-        if let Some(c) = assignment(s, k, true)? {
-            return Ok(Line::Assign(c));
+        if let Some(c) = assignment(s, lf, k, true) {
+            return Line::Assign(c);
         }
     }
-    Ok(assignment(s, i, false)?.map_or(Line::NoMatch, Line::Assign))
+    assignment(s, lf, i, false).map_or(Line::NoMatch, Line::Assign)
 }
 
-/// Key, separator, optional value, then the optional comment up to the end.
-fn assignment(s: &[u8], k: usize, exported: bool) -> Result<Option<Captured>, Unconfirmed> {
+/// Key, separator, optional value, then the optional comment up to the end; `lf` is the
+/// last LF of `s`, which a comment cannot reach past.
+fn assignment(s: &[u8], lf: Option<usize>, k: usize, exported: bool) -> Option<Captured> {
     let mut ke = k;
     while ke < s.len() && (s[ke].is_ascii_alphanumeric() || matches!(s[ke], b'_' | b'.')) {
         ke += 1;
     }
     if ke == k {
-        return Ok(None);
+        return None;
     }
     let eq = skip_space(s, ke);
     let v = if s.get(eq) == Some(&b'=') {
@@ -243,41 +235,40 @@ fn assignment(s: &[u8], k: usize, exported: bool) -> Result<Option<Captured>, Un
     } else if s.get(ke) == Some(&b':') && s.get(ke + 1).is_some_and(|b| is_space(*b)) {
         skip_space(s, ke + 1)
     } else {
-        return Ok(None);
+        return None;
     };
-    Ok(value(s, v)?.map(|value| Captured {
+    value(s, lf, v).map(|value| Captured {
         exported,
         key: k..ke,
         value,
-    }))
+    })
 }
 
-fn value(s: &[u8], v: usize) -> Result<Option<Range<usize>>, Unconfirmed> {
+/// The quoted alternatives are greedy stars, so the first closing quote tried is the last;
+/// each try skips only the whitespace up to the next quote, which keeps the walk linear.
+fn value(s: &[u8], lf: Option<usize>, v: usize) -> Option<Range<usize>> {
     if let Some(&q) = s.get(v).filter(|b| matches!(b, b'"' | b'\'')) {
-        let closes: Vec<usize> = (v + 1..s.len()).filter(|i| s[*i] == q).collect();
-        // The greedy quoted alternatives would have to pick among several closing quotes.
-        if closes.len() > 1 {
-            return Err(Unconfirmed);
-        }
-        if let Some(&c) = closes.first()
-            && tail_ok(s, c + 1)
-        {
-            return Ok(Some(v..c + 1));
+        let mut c = s.len();
+        while c > v + 1 {
+            c -= 1;
+            if s[c] == q && tail_ok(s, lf, c + 1) {
+                return Some(v..c + 1);
+            }
         }
     }
     let mut run = v;
     while run < s.len() && !is_space(s[run]) && s[run] != b'#' {
         run += 1;
     }
-    if run > v && tail_ok(s, run) {
-        return Ok(Some(v..run));
+    if run > v && tail_ok(s, lf, run) {
+        return Some(v..run);
     }
-    Ok(tail_ok(s, v).then_some(v..v))
+    tail_ok(s, lf, v).then_some(v..v)
 }
 
-fn tail_ok(s: &[u8], from: usize) -> bool {
+fn tail_ok(s: &[u8], lf: Option<usize>, from: usize) -> bool {
     let j = skip_space(s, from);
-    j == s.len() || (s[j] == b'#' && !s[j..].contains(&b'\n'))
+    j == s.len() || (s[j] == b'#' && lf.is_none_or(|l| l < j))
 }
 
 fn entry(
@@ -309,6 +300,7 @@ fn entry(
         key: String::from_utf8_lossy(&joined.text[c.key.clone()]).into_owned(),
         value,
         quote,
+        concatenated: false,
         exported: c.exported,
         lines: LineSpan {
             first: index.line_of(first),
@@ -375,7 +367,7 @@ mod tests {
     #[test]
     fn regex_walk_matches_the_line_grammar() {
         let ok = |s: &str| match capture(s.as_bytes()) {
-            Ok(Line::Assign(c)) => Some((s[c.key].to_owned(), s[c.value].to_owned(), c.exported)),
+            Line::Assign(c) => Some((s[c.key].to_owned(), s[c.value].to_owned(), c.exported)),
             _ => None,
         };
         assert_eq!(ok("A=1"), Some(("A".into(), "1".into(), false)));
@@ -386,10 +378,18 @@ mod tests {
         assert_eq!(ok("A: v"), Some(("A".into(), "v".into(), false)));
         assert_eq!(ok("A=\"x\"y"), Some(("A".into(), "\"x\"y".into(), false)));
         assert_eq!(ok("export=1"), Some(("export".into(), "1".into(), false)));
-        assert!(matches!(capture(b"A=x y"), Ok(Line::NoMatch)));
-        assert!(matches!(capture(b"A:v"), Ok(Line::NoMatch)));
-        assert!(matches!(capture(b" # c"), Ok(Line::Blank)));
-        assert!(capture(b"A='x' 'y'").is_err());
+        assert!(matches!(capture(b"A=x y"), Line::NoMatch));
+        assert!(matches!(capture(b"A:v"), Line::NoMatch));
+        assert!(matches!(capture(b" # c"), Line::Blank));
+        assert_eq!(ok("A='x' 'y'"), Some(("A".into(), "'x' 'y'".into(), false)));
+        assert_eq!(
+            ok("A='x' # 'c'"),
+            Some(("A".into(), "'x' # 'c'".into(), false))
+        );
+        assert_eq!(
+            ok("A=\"x\n\"y\" # c"),
+            Some(("A".into(), "\"x\n\"y\"".into(), false))
+        );
     }
 
     #[test]

@@ -10,5 +10,6 @@
    1,
    "skipped-line"
   ]
- ]
+ ],
+ "verified": "systemd v262.2 env-file.c, C port"
 }

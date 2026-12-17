@@ -15,5 +15,6 @@
    2,
    "inherited-key"
   ]
- ]
+ ],
+ "verified": "docker/cli v29.10.2 kvfile"
 }

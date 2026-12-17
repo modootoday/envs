@@ -11,6 +11,7 @@
   ]
  ],
  "findings": [],
+ "verified": "compose-go v2.18.0",
  "entries": [
   [
    "A",

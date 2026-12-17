@@ -1,0 +1,24 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L102-138, L195-239 @v262.2: a closing quote returns to PRE_VALUE",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "ab"
+  ]
+ ],
+ "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port",
+ "entries": [
+  [
+   "A",
+   1,
+   1,
+   "single",
+   false
+  ]
+ ]
+}

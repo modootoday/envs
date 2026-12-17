@@ -10,5 +10,6 @@
    "a\\b"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "direnv v2.38.2"
 }

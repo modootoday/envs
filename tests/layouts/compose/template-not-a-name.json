@@ -1,0 +1,15 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "template/template.go L36-49 @v2.18.0: a $ before no name is no match and stays",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "$1 $ x"
+  ]
+ ],
+ "findings": [],
+ "verified": "compose-go v2.18.0"
+}

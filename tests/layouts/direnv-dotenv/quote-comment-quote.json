@@ -1,0 +1,15 @@
+{
+ "dialect": "direnv-dotenv",
+ "reference": "direnv@v2.38.2",
+ "derived": "hand",
+ "notes": "pkg/dotenv/parse.go L22-31 @v2.38.2: the last quote with an empty tail wins over the comment",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "x' # 'c"
+  ]
+ ],
+ "findings": [],
+ "verified": "direnv v2.38.2"
+}

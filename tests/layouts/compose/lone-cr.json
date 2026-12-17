@@ -10,5 +10,6 @@
    "1\rB=2"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "compose-go v2.18.0"
 }

@@ -82,6 +82,8 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   `--env-file` reader, Compose's `raw` format), `direnv-dotenv` (direnv 2.38.2) and `systemd`
   (`EnvironmentFile=`, systemd 262.2), each read as its reference reads it and printed back
   byte for byte, with rules in `docs/layouts/` and hand-derived conformance cases in
-  `tests/layouts/`. A strict dialect refuses with `ParseError::Refused` (a line and a finding
-  code, no input text) where its reference fails, or where envs cannot confirm the reference's
-  reading. Values are the text before interpolation; nothing is expanded yet.
+  `tests/layouts/`, checked against the reference at its pinned tag. A strict dialect refuses
+  with `ParseError::Refused` (a line and a finding code, no input text) where its reference
+  fails, including Compose template syntax errors (`invalid-template`) and systemd's size
+  limits (`file-too-large`, `assignment-too-long`), or where envs cannot confirm the
+  reference's reading. Values are the text before interpolation; nothing is expanded yet.

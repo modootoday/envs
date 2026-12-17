@@ -10,5 +10,6 @@
    "a b\\c"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port"
 }

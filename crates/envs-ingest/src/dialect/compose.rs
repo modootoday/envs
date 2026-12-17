@@ -1,12 +1,14 @@
 //! Compose: a port of the compose-go v2.18.0 dotenv parser (dotenv/parser.go, godotenv.go).
 //! A value is the text compose-go hands to interpolation; a single-quoted value is final.
-//! Keys with non-ASCII characters are refused: Go's letter tables are not reproduced here.
+//! Template syntax errors fail the file, as compose-go substitutes while it parses. A key
+//! with a non-ASCII letter or digit is refused: Go's Unicode tables are not reproduced here.
 
 use std::ops::Range;
 
 use zeroize::Zeroizing;
 
 use crate::cst::{Document, Entry, LineSpan, NodeKind, QuoteStyle};
+use crate::dialect::compose_template::{Template, check};
 use crate::dialect::{Dialect, ParseError};
 use crate::finding::{Finding, FindingCode};
 use crate::text::{LineIndex, Terminators, line_end, line_start, secret_utf8};
@@ -111,7 +113,10 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
                 }
                 '_' | '.' | '-' | '[' | ']' => {}
                 c if c.is_ascii_alphanumeric() => {}
-                c if !c.is_ascii() => return Err(refuse(key_from + i, FindingCode::Unconfirmed)),
+                // Rust's alphabetic and numeric sets hold Go's letters and numbers.
+                c if !c.is_ascii() && (c.is_alphabetic() || c.is_numeric()) => {
+                    return Err(refuse(key_from + i, FindingCode::Unconfirmed));
+                }
                 _ => return Err(refuse(key_from + i, FindingCode::InvalidKey)),
             }
         }
@@ -153,10 +158,18 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
             let next = (line_to + 1).min(text.len());
             (value, QuoteStyle::Bare, cut..cut + seg.len(), sep, next)
         };
+        if quote != QuoteStyle::Single {
+            match check(&value) {
+                Template::Valid => {}
+                Template::Invalid => return Err(refuse(cut, FindingCode::InvalidTemplate)),
+                Template::TooDeep => return Err(refuse(cut, FindingCode::Unconfirmed)),
+            }
+        }
         stmts.push(Stmt::Entry(Entry {
             key: key.to_owned(),
             value,
             quote,
+            concatenated: false,
             exported,
             lines: LineSpan {
                 first: index.line_of(start),

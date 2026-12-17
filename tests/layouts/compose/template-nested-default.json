@@ -1,0 +1,14 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go@v2.18.0",
+ "derived": "hand",
+ "notes": "template/template.go L346-361 @v2.18.0: the default is substituted when B is unset",
+ "ok": false,
+ "values": [],
+ "findings": [],
+ "verified": "compose-go v2.18.0",
+ "error": [
+  1,
+  "invalid-template"
+ ]
+}

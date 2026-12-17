@@ -5,5 +5,6 @@
  "notes": "dotenv/parser.go L81-86 @v2.18.0",
  "ok": true,
  "values": [],
- "findings": []
+ "findings": [],
+ "verified": "compose-go v2.18.0"
 }

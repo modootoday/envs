@@ -1,0 +1,11 @@
+{
+ "dialect": "compose",
+ "reference": "compose-go v2.18.0",
+ "derived": "reference-harness",
+ "values": [
+  [
+   "B",
+   "2"
+  ]
+ ]
+}

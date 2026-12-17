@@ -1,0 +1,15 @@
+{
+ "dialect": "direnv-dotenv",
+ "reference": "direnv v2.38.2",
+ "derived": "reference-harness",
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "y z"
+  ]
+ ]
+}

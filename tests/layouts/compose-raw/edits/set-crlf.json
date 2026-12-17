@@ -1,0 +1,15 @@
+{
+ "dialect": "compose-raw",
+ "reference": "docker/cli v29.10.2 kvfile",
+ "derived": "reference-harness",
+ "values": [
+  [
+   "A",
+   "1"
+  ],
+  [
+   "B",
+   "y z"
+  ]
+ ]
+}

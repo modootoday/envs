@@ -6,6 +6,7 @@
  "ok": false,
  "values": [],
  "findings": [],
+ "verified": "docker/cli v29.10.2 kvfile",
  "error": [
   1,
   "invalid-key"

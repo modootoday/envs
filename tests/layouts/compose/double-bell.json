@@ -10,5 +10,6 @@
    "\u0007\u000b\f\b\r"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "compose-go v2.18.0"
 }

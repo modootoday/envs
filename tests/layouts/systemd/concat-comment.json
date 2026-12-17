@@ -1,0 +1,15 @@
+{
+ "dialect": "systemd",
+ "reference": "systemd@v262.2",
+ "derived": "hand",
+ "notes": "src/basic/env-file.c L102-181 @v262.2: # after a quote is value text",
+ "ok": true,
+ "values": [
+  [
+   "A",
+   "x# c \"y\""
+  ]
+ ],
+ "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port"
+}

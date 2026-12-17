@@ -5,5 +5,6 @@
  "notes": "src/basic/env-file.c L66-78 @v262.2",
  "ok": true,
  "values": [],
- "findings": []
+ "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port"
 }

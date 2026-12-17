@@ -14,5 +14,6 @@
    "1"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "direnv v2.38.2"
 }

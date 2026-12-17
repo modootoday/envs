@@ -217,6 +217,41 @@ fn debug_output_never_shows_values() {
     assert!(!shown.contains("fake-secret-value"));
 }
 
+#[test]
+fn non_javascript_dialects_store_the_reserved_key_as_any_other() {
+    for dialect in [
+        Dialect::Compose,
+        Dialect::ComposeRaw,
+        Dialect::DirenvDotenv,
+        Dialect::Systemd,
+    ] {
+        let mut d = doc(dialect, "__proto__=1\nA=2\n");
+        assert_eq!(d.get("__proto__").map(|e| e.value().as_str()), Some("1"));
+        assert!(codes(&d).is_empty(), "{dialect:?}");
+        d.set("__proto__", "3").expect("set");
+        assert_eq!(printed(&d), "__proto__=3\nA=2\n", "{dialect:?}");
+        assert_eq!(d.remove("__proto__"), Ok(true), "{dialect:?}");
+        assert_eq!(printed(&d), "A=2\n", "{dialect:?}");
+    }
+}
+
+#[test]
+fn systemd_rewrites_a_joined_value_whole_with_a_finding() {
+    let mut d = doc(Dialect::Systemd, "A=\"a\" 'b'c  \nB=2\n");
+    assert_eq!(d.get("A").map(|e| e.value().as_str()), Some("abc"));
+    assert_eq!(
+        d.get("A").map(envs_ingest::Entry::quote),
+        Some(QuoteStyle::Double)
+    );
+    d.set("A", "new").expect("set");
+    assert_eq!(printed(&d), "A=new  \nB=2\n");
+    assert_eq!(codes(&d), [(1, FindingCode::QuoteStyleChanged)]);
+    let mut d = doc(Dialect::Systemd, "A='a'\"b\"\n");
+    d.set("A", "l1\nl2").expect("set");
+    assert_eq!(printed(&d), "A='l1\nl2'\n");
+    assert_eq!(codes(&d), [(1, FindingCode::QuoteStyleChanged)]);
+}
+
 fn codes(d: &Document) -> Vec<(u32, FindingCode)> {
     d.findings().iter().map(|f| (f.line, f.code)).collect()
 }

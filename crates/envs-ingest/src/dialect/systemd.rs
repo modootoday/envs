@@ -1,7 +1,7 @@
 //! systemd `EnvironmentFile=`: a port of `parse_env_file_internal` in systemd v262.2
 //! (src/basic/env-file.c), with the name check `exec_context_load_environment` applies.
-//! A leading BOM and text after a closing quote are refused: how systemd reads them was
-//! not confirmed.
+//! Text after a closing quote goes on with the same value. A file too large for
+//! `read_full_stream` and an assignment past the smallest `ARG_MAX` are refused.
 
 use std::ops::Range;
 
@@ -12,6 +12,13 @@ use crate::dialect::{Dialect, ParseError};
 use crate::finding::{Finding, FindingCode};
 use crate::text::{LineIndex, Terminators, line_end, line_start};
 use crate::tile::{Layout, Scan, assemble};
+
+/// `READ_FULL_BYTES_MAX` in fileio.c: a file this long or longer fails to load.
+const FILE_MAX: usize = 64 * 1024 * 1024 - 1;
+
+/// The longest `key=value` string that passes `env_assignment_is_valid` on every host: POSIX
+/// sets `ARG_MAX` to at least 128 KiB and one byte is kept for the NUL.
+const ASSIGNMENT_MAX: usize = 128 * 1024 - 1;
 
 const LAYOUT: Layout = Layout {
     dialect: Dialect::Systemd,
@@ -65,8 +72,10 @@ struct Open {
     value_from: Option<usize>,
     value_to: Option<usize>,
     quote: QuoteStyle,
-    /// A quote has closed, so any further value text would be concatenated.
+    /// A quote has closed, so any further value text is concatenated.
     closed: bool,
+    /// The value is made of more than one part, such as a quoted part and a bare one.
+    concatenated: bool,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -77,8 +86,8 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
         line: index.line_of(at),
         code,
     };
-    if text.starts_with('\u{FEFF}') {
-        return Err(refuse(0, FindingCode::Unconfirmed));
+    if src.len() >= FILE_MAX {
+        return Err(refuse(0, FindingCode::FileTooLarge));
     }
     // read_full_stream refuses an embedded NUL when the caller wants no size back.
     if let Some(at) = src.iter().position(|b| *b == 0) {
@@ -90,6 +99,7 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
         entries: Vec::new(),
         regions: Vec::new(),
         findings: Vec::new(),
+        too_long: None,
     };
     // One buffer as long as the input holds every value, so it never moves while filled.
     let mut value: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(src.len()));
@@ -114,6 +124,7 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
                         value_to: None,
                         quote: QuoteStyle::Bare,
                         closed: false,
+                        concatenated: false,
                     });
                 }
             }
@@ -144,18 +155,21 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
                 if is_space(c) {
                     continue;
                 }
-                if o.closed {
-                    return Err(refuse(p, FindingCode::Unconfirmed));
-                }
+                o.concatenated |= o.closed;
+                let first = o.value_from.is_none();
                 o.value_from.get_or_insert(p);
                 match c {
                     b'\'' => {
                         state = State::Single;
-                        o.quote = QuoteStyle::Single;
+                        if first {
+                            o.quote = QuoteStyle::Single;
+                        }
                     }
                     b'"' => {
                         state = State::Double;
-                        o.quote = QuoteStyle::Double;
+                        if first {
+                            o.quote = QuoteStyle::Double;
+                        }
                     }
                     b'\\' => state = State::ValueEscape,
                     _ => {
@@ -262,6 +276,9 @@ pub(super) fn parse(text: &str) -> Result<Document, ParseError> {
         }
         out.push(&chomp(&key, key_ws), &value, open.take(), end - 1, end);
     }
+    if let Some(at) = out.too_long {
+        return Err(refuse(at, FindingCode::AssignmentTooLong));
+    }
     let Out {
         entries,
         regions,
@@ -297,6 +314,8 @@ struct Out<'a> {
     entries: Vec<Entry>,
     regions: Vec<(Range<usize>, NodeKind)>,
     findings: Vec<Finding>,
+    /// The start of the first assignment longer than `ASSIGNMENT_MAX`.
+    too_long: Option<usize>,
 }
 
 impl Out<'_> {
@@ -318,6 +337,10 @@ impl Out<'_> {
             });
             return;
         }
+        if key.len() + 1 + value.len() > ASSIGNMENT_MAX {
+            self.too_long.get_or_insert(o.start);
+            return;
+        }
         let from = o.value_from.unwrap_or_else(|| {
             // No value byte: an edit writes right after the separator.
             self.src[o.start..]
@@ -332,6 +355,7 @@ impl Out<'_> {
             key: String::from_utf8_lossy(key).into_owned(),
             value: kept,
             quote: o.quote,
+            concatenated: o.concatenated,
             exported: false,
             lines,
             value_span: from..to,

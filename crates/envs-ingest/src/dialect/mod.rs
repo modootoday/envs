@@ -2,6 +2,7 @@
 
 mod compose;
 mod compose_raw;
+mod compose_template;
 mod direnv;
 mod dotenv16;
 mod envs0;

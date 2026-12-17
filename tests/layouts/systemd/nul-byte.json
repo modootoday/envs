@@ -6,6 +6,7 @@
  "ok": false,
  "values": [],
  "findings": [],
+ "verified": "systemd v262.2 env-file.c, C port",
  "error": [
   2,
   "nul-byte"

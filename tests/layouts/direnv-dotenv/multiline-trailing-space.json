@@ -10,5 +10,6 @@
    "l1\nl2"
   ]
  ],
- "findings": []
+ "findings": [],
+ "verified": "direnv v2.38.2"
 }

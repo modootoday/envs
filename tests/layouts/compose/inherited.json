@@ -15,5 +15,6 @@
    1,
    "inherited-key"
   ]
- ]
+ ],
+ "verified": "compose-go v2.18.0"
 }
