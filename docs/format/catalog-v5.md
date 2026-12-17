@@ -326,10 +326,16 @@ A wrap's `target` is 20 bytes: `set_id || u32(epoch)` for a set, or 16 zero byte
     total length is the smallest multiple of 256 that fits.
   - A reader MUST check that `len(c)` fits, that the total is that smallest multiple, and that
     the padding bytes are zero.
-- A `set.rotate` needs the name of every live secret, to compute its new `name_mac`. If no
-  version of a live secret can be read, the writer SHOULD first try to restore its blobs from a
-  backup. If that fails, it appends `version.state` to `destroyed` for every version of that
-  secret, which makes the secret not live, and reports it.
+- A `set.rotate` needs the name of every live secret, to compute its new `name_mac`.
+  - A version counts as readable only when its blob opens and its payload name reproduces the
+    secret's current `name_mac`. A storage error while reading aborts the rotation; it is
+    never taken to mean the version is unreadable.
+  - If no version of a live secret can be read, the writer MUST NOT rotate. It reports the
+    secret, and SHOULD advise restoring its blobs from a backup.
+  - Only when the user explicitly asks does the writer append `version.state` to `destroyed`
+    for every version of that secret. It does so in the same entry, before the `set.rotate`,
+    or in a prior entry when the rotation lowers an owner (section 6). This makes the secret
+    not live, and the writer reports it.
 - `version.put` carries `payload_hash = H(envelope)` and `payload_len`. The envelope itself is
   stored in the blob store under its hash. The signed log fixes its content, and deleting it
   later does not touch the log.

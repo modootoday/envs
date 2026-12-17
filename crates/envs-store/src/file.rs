@@ -404,13 +404,17 @@ impl Catalog {
         }
         for hash in &extra.delete_blobs {
             tx.execute("DELETE FROM blobs WHERE hash = ?1", params![&hash[..]])?;
-        }
-        tx.commit()?;
-        for hash in &extra.delete_blobs {
-            if self.blob(hash)?.is_some() {
+            // Checked before commit, so any error here means nothing landed.
+            let left: i64 = tx.query_row(
+                "SELECT count(*) FROM blobs WHERE hash = ?1",
+                params![&hash[..]],
+                |r| r.get(0),
+            )?;
+            if left != 0 {
                 return Err(StoreError::File("a destroyed blob is still in the file"));
             }
         }
+        tx.commit()?;
         Ok(())
     }
 
