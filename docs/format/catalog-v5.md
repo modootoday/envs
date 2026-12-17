@@ -326,10 +326,16 @@ A wrap's `target` is 20 bytes: `set_id || u32(epoch)` for a set, or 16 zero byte
     total length is the smallest multiple of 256 that fits.
   - A reader MUST check that `len(c)` fits, that the total is that smallest multiple, and that
     the padding bytes are zero.
-- A `set.rotate` needs the name of every live secret, to compute its new `name_mac`. If no
-  version of a live secret can be read, the writer SHOULD first try to restore its blobs from a
-  backup. If that fails, it appends `version.state` to `destroyed` for every version of that
-  secret, which makes the secret not live, and reports it.
+- A `set.rotate` needs the name of every live secret, to compute its new `name_mac`.
+  - A version counts as readable only when its blob opens and its payload name reproduces the
+    secret's current `name_mac`. A storage error while reading aborts the rotation; it is
+    never taken to mean the version is unreadable.
+  - If no version of a live secret can be read, the writer MUST NOT rotate. It reports the
+    secret, and SHOULD advise restoring its blobs from a backup.
+  - Only when the user explicitly asks does the writer append `version.state` to `destroyed`
+    for every version of that secret. It does so in the same entry, before the `set.rotate`,
+    or in a prior entry when the rotation lowers an owner (section 6). This makes the secret
+    not live, and the writer reports it.
 - `version.put` carries `payload_hash = H(envelope)` and `payload_len`. The envelope itself is
   stored in the blob store under its hash. The signed log fixes its content, and deleting it
   later does not touch the log.
@@ -370,8 +376,8 @@ CREATE TABLE log (seq INTEGER PRIMARY KEY, entry BLOB NOT NULL, sig BLOB NOT NUL
 CREATE TABLE blobs (hash BLOB PRIMARY KEY, bytes BLOB NOT NULL) STRICT, WITHOUT ROWID
 ```
 
-- A reader refuses a file whose header selects WAL (bytes 18 and 19 equal to 2): its content
-  would depend on a side file.
+- A reader refuses a file whose header selects WAL (byte 18 or byte 19 equal to 2; SQLite
+  enters WAL when byte 19 alone is 2): its content would depend on a side file.
 - Readers and writers MUST open the file with `trusted_schema = OFF`,
   `SQLITE_DBCONFIG_DEFENSIVE`, `cell_size_check = ON`, `mmap_size = 0`, and
   `SQLITE_LIMIT_LENGTH` no larger than 64 MiB. They open it read-write when the file allows, so
@@ -454,6 +460,8 @@ described in a separate document, supplies freshness for shared catalogs.
   `destroyed` for its version. No clock decides it.
 - The writer MUST run with `secure_delete = ON` and check that the change reached the file.
 - This removes the ciphertext from this file only. Copies, backups and earlier readers keep it.
+  The DELETE journal and freed filesystem blocks can also retain the ciphertext after a destroy:
+  `secure_delete` covers the database pages only.
 - A blob restored later from a backup is never read for a destroyed version (section 7.5).
 - A `destroy_scheduled` version past its `destroy_at` cannot be read (section 7.5). The next
   writer that sees it SHOULD append the `destroyed` state.
