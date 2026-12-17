@@ -66,6 +66,16 @@ pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileId(Option<(u64, u64)>);
 
+/// Removes `path` only while it still names the file `id`, so a file put there since is
+/// kept. Without an id (not unix) every id compares equal: what is there is removed.
+pub(crate) fn remove_if_same(path: &std::path::Path, id: FileId) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if FileId::of(&meta) == id => std::fs::remove_file(path),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 impl FileId {
     #[must_use]
     pub fn of(meta: &Metadata) -> Self {

@@ -203,13 +203,14 @@ fn allowed(kind: &str, name: &str, table: &str) -> bool {
 /// Refuses every `sqlite_schema` row outside the allow-list, before any other statement.
 fn check_schema(conn: &Connection) -> Result<(), ImportError> {
     let mut stmt = conn
-        .prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema")
+        .prepare("SELECT type, name, tbl_name, rootpage FROM sqlite_schema")
         .map_err(|_| ImportError::Source("the file is not an SQLite database"))?;
     let mut rows = stmt
         .query([])
         .map_err(|_| ImportError::Source("the file is not an SQLite database"))?;
     while let Some(row) = rows.next()? {
         let (kind, name, table) = (text(row, 0)?, text(row, 1)?, text(row, 2)?);
+        let kind_is_table = kind.as_deref() == Some("table");
         let ok = match (kind, name, table) {
             (Some(k), Some(n), Some(t)) => allowed(&k, &n, &t),
             _ => false,
@@ -219,7 +220,8 @@ fn check_schema(conn: &Connection) -> Result<(), ImportError> {
                 "sqlite_schema holds a row a version 4 catalog never has",
             ));
         }
-        if text(row, 3)?.is_some_and(|sql| is_virtual(&sql)) {
+        // Every virtual table, and no stored one, has root page 0; the SQL text can hide it.
+        if kind_is_table && matches!(row.get_ref(3)?, ValueRef::Integer(0)) {
             return Err(ImportError::Source("a table is a virtual table"));
         }
     }
@@ -234,16 +236,6 @@ fn check_schema(conn: &Connection) -> Result<(), ImportError> {
         }
     }
     Ok(())
-}
-
-/// True for `CREATE VIRTUAL TABLE`, in any case and spacing.
-fn is_virtual(sql: &str) -> bool {
-    let words: Vec<String> = sql
-        .split_ascii_whitespace()
-        .take(3)
-        .map(str::to_ascii_uppercase)
-        .collect();
-    words.len() >= 2 && words[0] == "CREATE" && words[1] == "VIRTUAL"
 }
 
 /// True when the table has a hidden or generated column; false when it does not exist.

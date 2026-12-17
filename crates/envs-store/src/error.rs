@@ -128,6 +128,11 @@ pub enum StoreError {
         seq: u64,
         cause: Box<StoreError>,
     },
+    /// Creating a catalog failed with `cause`, and removing what it had made also failed.
+    CreateNotUndone {
+        cause: Box<StoreError>,
+        cleanup: Box<StoreError>,
+    },
     /// A call that appends more than one entry stopped part way. `report` is what the
     /// appended entries did; `cause` stopped the rest.
     PartiallyApplied {
@@ -176,6 +181,10 @@ impl fmt::Display for StoreError {
                 f,
                 "entry {seq} was appended, but the trust record was not advanced: {cause}"
             ),
+            Self::CreateNotUndone { cause, cleanup } => write!(
+                f,
+                "{cause}; removing the partial catalog or its trust record also failed: {cleanup}"
+            ),
             Self::PartiallyApplied { report, cause } => write!(
                 f,
                 "applied in part, {} secrets destroyed: {cause}",
@@ -186,6 +195,19 @@ impl fmt::Display for StoreError {
 }
 
 impl std::error::Error for StoreError {}
+
+impl StoreError {
+    /// Keeps `cause` and adds the failure of the cleanup after it, if any.
+    pub(crate) fn after_cleanup(self, cleanup: Result<(), StoreError>) -> Self {
+        match cleanup {
+            Ok(()) => self,
+            Err(e) => Self::CreateNotUndone {
+                cause: Box::new(self),
+                cleanup: Box::new(e),
+            },
+        }
+    }
+}
 
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {

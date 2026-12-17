@@ -427,8 +427,7 @@ struct Writing<'a> {
 /// succeeded, so a file someone else put at the path is never touched.
 struct Rollback<'a> {
     path: &'a Path,
-    /// `None` when the created file could not be identified; it is then left in place.
-    file: Option<platform::FileId>,
+    file: platform::FileId,
     genesis_hash: Hash,
     before: Vec<TrustRecord>,
     trust: TrustStore,
@@ -437,20 +436,7 @@ struct Rollback<'a> {
 impl Rollback<'_> {
     /// Keeps `error` and attaches any failure of the cleanup itself.
     fn undo(self, error: ImportError) -> ImportError {
-        let removed = match self.file {
-            Some(id) => {
-                let still_ours = std::fs::symlink_metadata(self.path)
-                    .is_ok_and(|meta| platform::FileId::of(&meta) == id);
-                if still_ours {
-                    std::fs::remove_file(self.path).map_err(StoreError::Io)
-                } else {
-                    Ok(())
-                }
-            }
-            None => Err(StoreError::File(
-                "the partial catalog could not be identified and was left in place",
-            )),
-        };
+        let removed = platform::remove_if_same(self.path, self.file).map_err(StoreError::Io);
         let undone = self.trust.undo_create(&self.before, &self.genesis_hash);
         match removed.and(undone) {
             Ok(()) => error,
@@ -469,20 +455,17 @@ fn write_and_verify(
     writing: &Writing<'_>,
 ) -> Result<Written, ImportError> {
     let before = trust.all()?;
-    // A create that fails made nothing of ours: its error is returned as it is.
-    let mut session = Session::create(path, writing.identity, writing.label, trust.clone())?;
-    let identified = std::fs::symlink_metadata(path).map(|meta| platform::FileId::of(&meta));
+    // A failed create has already removed what it made: its error is returned as it is.
+    let (mut session, file) =
+        Session::create_identified(path, writing.identity, writing.label, trust.clone())?;
     let rollback = Rollback {
         path,
-        file: identified.as_ref().ok().copied(),
+        file,
         genesis_hash: session.state.genesis_hash,
         before,
         trust,
     };
-    let result = match identified {
-        Ok(_) => fill_and_verify(&mut session, writing),
-        Err(e) => Err(ImportError::from(e)),
-    };
+    let result = fill_and_verify(&mut session, writing);
     // The catalog file must be closed before it can be removed on every system.
     drop(session);
     result.map_err(|e| rollback.undo(e))

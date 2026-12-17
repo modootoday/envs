@@ -21,6 +21,7 @@ use envs_crypto::{Key32, envelope, hpke_wrap};
 use crate::error::StoreError;
 use crate::file::{Append, Catalog, Expect, LogRow};
 use crate::ids;
+use crate::platform::{self, FileId};
 use crate::replay::{self, CatalogState, root_target};
 use crate::session::Session;
 use crate::trust::TrustStore;
@@ -74,6 +75,17 @@ impl Session {
         label: &str,
         trust: TrustStore,
     ) -> Result<Self, StoreError> {
+        Self::create_identified(path, owner, label, trust).map(|(session, _)| session)
+    }
+
+    /// As create, with the id of the file made. Any failure after the file exists removes it,
+    /// unless the path names another file by then, and undoes its trust record changes.
+    pub(crate) fn create_identified(
+        path: &Path,
+        owner: &Identity,
+        label: &str,
+        trust: TrustStore,
+    ) -> Result<(Self, FileId), StoreError> {
         let catalog_id = ids::uuid_v7()?;
         let fp = owner.fingerprint();
         let rk = Key32::random()?;
@@ -106,8 +118,21 @@ impl Session {
         };
         let state: CatalogState =
             replay::replay(&catalog_id, std::slice::from_ref(&row)).map_err(StoreError::Replay)?;
-        let mut catalog = Catalog::create(path, &catalog_id)?;
-        catalog.append(&row, &Append::default(), &Expect::default())?;
-        Self::created(catalog, state, trust)
+        let before = trust.all()?;
+        let undo = trust.clone();
+        let genesis_hash = state.genesis_hash;
+        let (mut catalog, id) = Catalog::create_identified(path, &catalog_id)?;
+        // The catalog is dropped by then: an open file cannot be removed everywhere.
+        let made = catalog
+            .append(&row, &Append::default(), &Expect::default())
+            .and_then(|()| Self::created(catalog, state, trust));
+        match made {
+            Ok(session) => Ok((session, id)),
+            Err(e) => {
+                let removed = platform::remove_if_same(path, id).map_err(StoreError::Io);
+                let undone = undo.undo_create(&before, &genesis_hash);
+                Err(e.after_cleanup(removed.and(undone)))
+            }
+        }
     }
 }

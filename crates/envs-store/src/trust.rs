@@ -339,7 +339,11 @@ impl TrustStore {
         before: &[TrustRecord],
         genesis_hash: &Hash,
     ) -> Result<(), StoreError> {
-        if before.iter().any(|b| b.genesis_hash == *genesis_hash) {
+        // Without a record there is nothing to undo, and no lock to take in a store that
+        // may be what refused the create.
+        if before.iter().any(|b| b.genesis_hash == *genesis_hash)
+            || self.load(genesis_hash)?.is_none()
+        {
             return Ok(());
         }
         let _lock = self.lock()?;

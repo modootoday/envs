@@ -19,7 +19,7 @@ use envs_crypto::{Key32, hex, random};
 use envs_store::import_v4::{
     ImportError, ImportOptions, Plan, Report, SkipReason, Target, default_set_name, import_v4,
 };
-use envs_store::{ReadError, Selector, Session, Unlock};
+use envs_store::{ReadError, Selector, Session, TrustStore, Unlock};
 use json::{Json, parse};
 use rusqlite::{Connection, params};
 
@@ -486,6 +486,7 @@ fn virtual_tables_and_hidden_columns_are_refused_under_allowed_names() {
     let kek = kek();
     for change in [
         "DROP TABLE watch_targets; CREATE VIRTUAL TABLE watch_targets USING fts5(a)",
+        "DROP TABLE watch_targets; CREATE/**/VIRTUAL TABLE watch_targets USING fts5(a)",
         "ALTER TABLE releases ADD COLUMN g TEXT AS (upper(note))",
         "ALTER TABLE releases ADD COLUMN g TEXT AS (upper(note)) VIRTUAL",
     ] {
@@ -572,6 +573,45 @@ fn a_file_put_at_the_target_during_the_confirmation_survives() {
     assert!(matches!(result, Err(ImportError::Store(_))));
     assert_eq!(std::fs::read(&out).unwrap(), b"someone else");
     assert_eq!(t.trust("trust").all().unwrap().len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_write_refused_by_the_trust_store_leaves_nothing_and_a_retry_works() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Temp::new("import-trust-refused");
+    let src = t.path("catalog.db");
+    standard(&src);
+    let out = t.path("v5.db");
+    let trust_dir = t.path("trust");
+    let trust = t.trust("trust");
+    let id = ident();
+    let kek = kek();
+    let write = |trust: TrustStore| {
+        import_v4(
+            &src,
+            ImportOptions {
+                unlock: V4Unlock::Kek(&kek),
+                identity: &id,
+                label: "importer",
+                recovery_codes: 1,
+                target: Target::Write { path: &out, trust },
+            },
+            &mut accept,
+        )
+    };
+    std::fs::set_permissions(&trust_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // Rights that ignore modes, as root has, cannot show the refusal.
+    if std::fs::write(trust_dir.join("probe"), b"").is_err() {
+        assert!(matches!(write(trust.clone()), Err(ImportError::Store(_))));
+        assert!(!out.exists());
+    }
+    std::fs::set_permissions(&trust_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _ = std::fs::remove_file(trust_dir.join("probe"));
+    assert_eq!(trust.all().unwrap().len(), 0);
+    write(trust.clone()).unwrap();
+    assert!(out.exists());
+    assert_eq!(trust.all().unwrap().len(), 1);
 }
 
 #[cfg(unix)]

@@ -54,7 +54,7 @@ fn a_failed_write_is_undone_and_a_retry_at_the_same_path_opens() {
     );
     let rollback = Rollback {
         path: &target,
-        file: Some(FileId::of(&std::fs::symlink_metadata(&target).unwrap())),
+        file: FileId::of(&std::fs::symlink_metadata(&target).unwrap()),
         genesis_hash: failed,
         before: before.clone(),
         trust: trust.clone(),
@@ -87,7 +87,7 @@ fn a_file_replaced_at_the_path_is_left_alone() {
     let s = Session::create(&target, &id, "importer", trust.clone()).unwrap();
     let rollback = Rollback {
         path: &target,
-        file: Some(FileId::of(&std::fs::symlink_metadata(&target).unwrap())),
+        file: FileId::of(&std::fs::symlink_metadata(&target).unwrap()),
         genesis_hash: s.state().genesis_hash,
         before: Vec::new(),
         trust: trust.clone(),
@@ -103,4 +103,45 @@ fn a_file_replaced_at_the_path_is_left_alone() {
     ));
     assert_eq!(std::fs::read(&target).unwrap(), b"someone else");
     assert_eq!(trust.all().unwrap().len(), 0);
+}
+
+/// A trust store that refuses every write, unless the tests run with rights that ignore modes.
+#[cfg(unix)]
+fn read_only_trust(dir: &std::path::Path) -> Option<TrustStore> {
+    use std::os::unix::fs::PermissionsExt;
+    let trust = TrustStore::new(dir).unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(dir.join("probe"), b"").is_ok() {
+        return None;
+    }
+    Some(trust)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_create_refused_by_the_trust_store_leaves_nothing_and_a_retry_works() {
+    use std::os::unix::fs::PermissionsExt;
+    let name = envs_crypto::hex::lower(&envs_crypto::random::bytes::<12>().unwrap());
+    let dir = Dir(std::env::temp_dir().join(format!("envs-create-{name}")));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let trust_dir = dir.0.join("trust");
+    let Some(trust) = read_only_trust(&trust_dir) else {
+        return;
+    };
+    let id = Identity::generate().unwrap();
+    let target = dir.0.join("v5.db");
+    assert!(Session::create(&target, &id, "owner", trust.clone()).is_err());
+    assert!(!target.exists());
+    std::fs::set_permissions(&trust_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(trust.all().unwrap().len(), 0);
+    let session = Session::create(&target, &id, "owner", trust.clone()).unwrap();
+    let genesis = session.state().genesis_hash;
+    drop(session);
+    assert_eq!(
+        Session::open(&target, trust, None)
+            .unwrap()
+            .state()
+            .genesis_hash,
+        genesis
+    );
 }

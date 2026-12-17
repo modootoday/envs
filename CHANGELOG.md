@@ -28,14 +28,17 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   every operation rule that keeps replay failures apart from read failures, the section 7.5 read
   path, a writer for every operation (a rotation refuses over unreadable live secrets unless the
   caller allows destroying them), and
-  locked, durable trust records with the section 9.2 open order.
+  locked, durable trust records with the section 9.2 open order. Creating a catalog that fails
+  after its file exists removes that file (never one put at the path since) and its trust
+  record changes, so a retry at the same path works.
 - Version 4 import (catalog-v5 section 12) in `envs-store`: a private copy of the 0.x file and
   its WAL, an allow-listed schema, unlock by `ENVS_KEK` or a 0.x recovery code, bad items
   skipped and reported, releases and pointer confirmed by the user, fresh recovery codes, and
   per-source counts and digests computed on both sides. `envs import v4 <catalog.db> --dry-run`
-  runs it without writing; writing waits for identity files. A failed write removes the catalog
-  it created (never a file someone else put at the path) and the trust record changes it made,
-  so a retry at the same path works. Time stays linear in the number of sources, releases and
+  runs it without writing; writing waits for identity files. A write that fails at any step,
+  creation included, removes the catalog it created (never a file someone else put at the
+  path) and the trust record changes it made, so a retry at the same path works; if that
+  removal fails too, the error names both. Time stays linear in the number of sources, releases and
   items. The copy lives in a private `envs-import-v4-<random>` directory under the system
   temporary directory, removed when the import ends; one left by a killed import holds the
   version 4 file as it was (secret values still encrypted) and is removed by the next import
