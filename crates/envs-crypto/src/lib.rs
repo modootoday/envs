@@ -4,6 +4,9 @@
 pub mod ctx;
 pub mod envelope;
 pub mod error;
+#[cfg(feature = "test-vectors")]
+#[doc(hidden)]
+pub mod fixed;
 pub mod hex;
 pub mod hpke_wrap;
 pub mod identity;
