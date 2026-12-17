@@ -2,10 +2,11 @@
 
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use envs_core::op::{Hash, Uuid};
+use envs_crypto::v5::entry_hash;
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
@@ -29,8 +30,17 @@ pub struct LogRow {
 pub struct Append<'a> {
     pub blobs: Vec<(Hash, &'a [u8])>,
     pub delete_blobs: Vec<Hash>,
-    /// Rows from this sequence on are deleted first: an accepted truncation (section 6.1).
-    pub truncate_from: Option<u64>,
+}
+
+/// The log a writer verified, checked again inside the append transaction.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Expect {
+    /// The verified head; 0 for an empty log.
+    pub head_seq: u64,
+    pub head_hash: Hash,
+    /// `(seq, entry_hash)` of the rows above the head that the user accepted to drop as a
+    /// truncation (section 6.1). They are deleted only if they are still exactly these.
+    pub rejected: Vec<(u64, Hash)>,
 }
 
 #[derive(Debug)]
@@ -41,10 +51,28 @@ pub struct Catalog {
     writable: bool,
 }
 
-/// Refuses a file whose header selects WAL: bytes 18 and 19 of the header.
-fn refuse_wal(path: &Path) -> Result<(), StoreError> {
+/// The device and inode of an open file, to see that a path still names it later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+}
+
+impl FileId {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        }
+    }
+}
+
+/// Refuses a file whose header selects WAL: SQLite enters WAL when byte 18 or byte 19 is 2.
+/// Returns the identity of the file whose header was read.
+fn refuse_wal(path: &Path) -> Result<FileId, StoreError> {
     let mut head = [0u8; 20];
     let mut file = std::fs::File::open(path)?;
+    let id = FileId::of(&file.metadata()?);
     let mut filled = 0;
     while filled < head.len() {
         let n = file.read(&mut head[filled..])?;
@@ -55,6 +83,18 @@ fn refuse_wal(path: &Path) -> Result<(), StoreError> {
     }
     if filled == head.len() && (head[18] == 2 || head[19] == 2) {
         return Err(StoreError::File("the file header selects WAL"));
+    }
+    Ok(id)
+}
+
+/// Closes the gap between the header read and the SQLite open: the path must still name the
+/// same file, and SQLite must not report WAL before any setting changes the journal mode.
+fn same_file_no_wal(conn: &Connection, path: &Path, before: FileId) -> Result<(), StoreError> {
+    if FileId::of(&std::fs::metadata(path)?) != before {
+        return Err(StoreError::File("the file changed while it was opened"));
+    }
+    if pragma_text(conn, "journal_mode")? == "wal" {
+        return Err(StoreError::File("the database is in WAL mode"));
     }
     Ok(())
 }
@@ -118,6 +158,48 @@ fn int_of(row: &rusqlite::Row<'_>, i: usize, what: &'static str) -> Result<i64, 
     }
 }
 
+fn read_rows(conn: &Connection) -> Result<Vec<LogRow>, StoreError> {
+    let mut stmt = conn.prepare("SELECT seq, entry, sig FROM log ORDER BY seq")?;
+    let mut rows = stmt.query([])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        let seq = int_of(row, 0, "log.seq is not an integer")?;
+        let seq = u64::try_from(seq)
+            .ok()
+            .filter(|s| *s >= 1)
+            .ok_or(StoreError::File("log.seq is not positive"))?;
+        let entry = blob_of(row, 1, "log.entry is not a blob")?;
+        let sig: [u8; 64] = blob_of(row, 2, "log.sig is not a blob")?
+            .try_into()
+            .map_err(|_| StoreError::File("log.sig is not 64 bytes"))?;
+        out.push(LogRow { seq, entry, sig });
+    }
+    Ok(out)
+}
+
+/// Inside the append transaction: rows `1..=head_seq` end in `head_hash`, and every row
+/// above them is exactly one of the rejected rows the user accepted to drop.
+fn check_expected(conn: &Connection, expect: &Expect) -> Result<(), StoreError> {
+    let rows = read_rows(conn)?;
+    let (kept, above): (Vec<&LogRow>, Vec<&LogRow>) =
+        rows.iter().partition(|r| r.seq <= expect.head_seq);
+    let count = u64::try_from(kept.len()).unwrap_or(u64::MAX);
+    let head_ok = match kept.last() {
+        Some(last) => {
+            last.seq == expect.head_seq && entry_hash(&last.entry, &last.sig) == expect.head_hash
+        }
+        None => expect.head_seq == 0,
+    };
+    let found: Vec<(u64, Hash)> = above
+        .iter()
+        .map(|r| (r.seq, entry_hash(&r.entry, &r.sig)))
+        .collect();
+    if count != expect.head_seq || !head_ok || found != expect.rejected {
+        return Err(StoreError::Conflict);
+    }
+    Ok(())
+}
+
 impl Catalog {
     /// Creates a new catalog file, mode 0600, with the exact schema and one `meta` row.
     ///
@@ -153,7 +235,7 @@ impl Catalog {
     /// # Errors
     /// `File` for anything section 8 refuses.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        refuse_wal(path)?;
+        let before = refuse_wal(path)?;
         let rw = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -169,6 +251,7 @@ impl Catalog {
             ),
         };
         harden(&conn)?;
+        same_file_no_wal(&conn, path, before)?;
         schema::check(&conn)?;
         let writable = writable && !conn.is_readonly(rusqlite::MAIN_DB)?;
         if writable {
@@ -226,23 +309,10 @@ impl Catalog {
     /// Every `log` row in sequence order, with the section 8 type checks.
     ///
     /// # Errors
-    /// `File` for a value of the wrong type or a signature that is not 64 bytes.
+    /// `File` for a value of the wrong type, a sequence below 1 or a signature that is not
+    /// 64 bytes.
     pub fn rows(&self) -> Result<Vec<LogRow>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT seq, entry, sig FROM log ORDER BY seq")?;
-        let mut rows = stmt.query([])?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next()? {
-            let seq = int_of(row, 0, "log.seq is not an integer")?;
-            let seq = u64::try_from(seq).map_err(|_| StoreError::File("log.seq is negative"))?;
-            let entry = blob_of(row, 1, "log.entry is not a blob")?;
-            let sig: [u8; 64] = blob_of(row, 2, "log.sig is not a blob")?
-                .try_into()
-                .map_err(|_| StoreError::File("log.sig is not 64 bytes"))?;
-            out.push(LogRow { seq, entry, sig });
-        }
-        Ok(out)
+        read_rows(&self.conn)
     }
 
     /// # Errors
@@ -273,26 +343,33 @@ impl Catalog {
         Ok(out)
     }
 
-    /// Appends one entry with its blobs, deletes destroyed blobs, in one transaction. The
-    /// log must end at `row.seq - 1` when the transaction starts.
+    /// Appends one entry with its blobs, deletes destroyed blobs, in one transaction. Inside
+    /// it, the log must still be what the writer verified (`expect`); an accepted truncation
+    /// deletes exactly the rejected rows it names.
     ///
     /// # Errors
     /// `Conflict` when the log moved, `File` when the file is read-only, or SQLite errors.
-    pub fn append(&mut self, row: &LogRow, extra: &Append<'_>) -> Result<(), StoreError> {
+    pub fn append(
+        &mut self,
+        row: &LogRow,
+        extra: &Append<'_>,
+        expect: &Expect,
+    ) -> Result<(), StoreError> {
         if !self.writable {
             return Err(StoreError::File("the catalog file is read-only"));
+        }
+        if expect.head_seq.checked_add(1) != Some(row.seq) {
+            return Err(StoreError::Input(
+                "the row does not follow the expected head",
+            ));
         }
         let seq = i64::try_from(row.seq).map_err(|_| StoreError::Input("sequence too large"))?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if let Some(from) = extra.truncate_from {
-            let from = i64::try_from(from).map_err(|_| StoreError::Input("sequence too large"))?;
-            tx.execute("DELETE FROM log WHERE seq >= ?1", params![from])?;
-        }
-        let head: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM log", [], |r| r.get(0))?;
-        if head != seq - 1 {
-            return Err(StoreError::Conflict);
+        check_expected(&tx, expect)?;
+        if !expect.rejected.is_empty() {
+            tx.execute("DELETE FROM log WHERE seq >= ?1", params![seq])?;
         }
         tx.execute(
             "INSERT INTO log (seq, entry, sig) VALUES (?1, ?2, ?3)",
@@ -329,5 +406,41 @@ impl Catalog {
     #[must_use]
     pub fn is_writable(&self) -> bool {
         self.writable
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Connection, FileId, same_file_no_wal};
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "envs-store-unit-{tag}-{}-{}",
+            std::process::id(),
+            crate::ids::now()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn swapped_path_and_wal_mode_are_refused_after_open() {
+        let dir = scratch("toctou");
+        let a = dir.join("a.db");
+        let b = dir.join("b.db");
+        let conn_a = Connection::open(&a).unwrap();
+        conn_a.execute_batch("CREATE TABLE t (x INTEGER)").unwrap();
+        let conn_b = Connection::open(&b).unwrap();
+        conn_b.execute_batch("CREATE TABLE t (x INTEGER)").unwrap();
+        let id_a = FileId::of(&std::fs::metadata(&a).unwrap());
+        assert!(same_file_no_wal(&conn_a, &a, id_a).is_ok());
+        assert!(same_file_no_wal(&conn_b, &b, id_a).is_err());
+        let mode: String = conn_a
+            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        assert!(same_file_no_wal(&conn_a, &a, id_a).is_err());
+        drop((conn_a, conn_b));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

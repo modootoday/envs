@@ -8,7 +8,7 @@ use envs_crypto::identity::Identity;
 use envs_crypto::v5::{entry_hash, entry_message};
 
 use crate::error::{ReadError, ReplayError, StoreError};
-use crate::file::{Append, Catalog, LogRow};
+use crate::file::{Append, Catalog, Expect, LogRow};
 use crate::keys::{Keys, Unlock};
 use crate::read::{self, Secret, Selector};
 use crate::replay::{self, CatalogState};
@@ -19,8 +19,18 @@ pub struct Session {
     pub(crate) catalog: Catalog,
     pub(crate) state: CatalogState,
     pub(crate) trust: TrustStore,
-    /// Rows from this sequence on were rejected and accepted as a truncation by the user.
-    pub(crate) truncate_from: Option<u64>,
+    /// `(seq, entry_hash)` of the rows the user accepted to drop as a truncation; the next
+    /// append deletes them only if they are still exactly these.
+    pub(crate) rejected: Vec<(u64, Hash)>,
+}
+
+fn check_catalog_id(record: &TrustRecord, found: &[u8; 16]) -> Result<(), StoreError> {
+    if record.catalog_id.is_some_and(|id| id != *found) {
+        return Err(StoreError::TrustRecord(
+            "catalog_id differs from the trust record",
+        ));
+    }
+    Ok(())
 }
 
 /// What a writer must be for an operation it signs.
@@ -47,7 +57,8 @@ impl Session {
 
     /// Opens a catalog whose replay fails at `failing_seq`, above the trusted `last.seq`,
     /// after the user explicitly accepted the truncation (section 6.1). The next append
-    /// deletes the rejected rows in its own transaction.
+    /// deletes the rejected rows in its own transaction, and refuses with `Conflict` when
+    /// the rows above the head are no longer exactly the ones rejected here.
     ///
     /// # Errors
     /// As `open`, and `Input` when the log does not fail exactly at `failing_seq`.
@@ -68,13 +79,10 @@ impl Session {
     ) -> Result<Self, StoreError> {
         let catalog = Catalog::open(path)?;
         let rows = catalog.rows()?;
-        let first = rows
-            .first()
-            .filter(|r| r.seq == 1)
-            .ok_or(StoreError::Replay(ReplayError {
-                seq: 1,
-                reason: "the log has no entry at seq 1",
-            }))?;
+        let key = path_key(path)?;
+        let Some(first) = rows.first().filter(|r| r.seq == 1) else {
+            return Err(Self::no_genesis(&trust, &key)?);
+        };
         let genesis = entry_hash(&first.entry, &first.sig);
         if let Some(want) = expected_genesis
             && *want != genesis
@@ -84,27 +92,19 @@ impl Session {
                 found: genesis,
             });
         }
-        let key = path_key(path)?;
         if let Some(want) = trust.expected_at(&key, &genesis)? {
             return Err(StoreError::Replaced {
                 expected: want,
                 found: genesis,
             });
         }
-        let mut record = trust.load(&genesis)?.ok_or(StoreError::NotTrusted {
+        let record = trust.load(&genesis)?.ok_or(StoreError::NotTrusted {
             genesis_hash: genesis,
         })?;
-        if record
-            .catalog_id
-            .is_some_and(|id| id != *catalog.catalog_id())
-        {
-            return Err(StoreError::TrustRecord(
-                "catalog_id differs from the trust record",
-            ));
-        }
+        check_catalog_id(&record, catalog.catalog_id())?;
         let last_seq = record.last.map_or(0, |(seq, _)| seq);
-        let state = match replay::replay(catalog.catalog_id(), &rows) {
-            Ok(state) if accept.is_none() => state,
+        let (state, rejected) = match replay::replay(catalog.catalog_id(), &rows) {
+            Ok(state) if accept.is_none() => (state, Vec::new()),
             Ok(_) => {
                 return Err(StoreError::Input(
                     "the log has no replay failure to truncate",
@@ -112,8 +112,15 @@ impl Session {
             }
             Err(e) if e.seq <= last_seq => return Err(StoreError::Tampered(e)),
             Err(e) if accept == Some(e.seq) => {
-                let keep: Vec<LogRow> = rows.into_iter().filter(|r| r.seq < e.seq).collect();
-                replay::replay(catalog.catalog_id(), &keep).map_err(StoreError::Replay)?
+                let (keep, drop): (Vec<LogRow>, Vec<LogRow>) =
+                    rows.into_iter().partition(|r| r.seq < e.seq);
+                let state =
+                    replay::replay(catalog.catalog_id(), &keep).map_err(StoreError::Replay)?;
+                let rejected = drop
+                    .iter()
+                    .map(|r| (r.seq, entry_hash(&r.entry, &r.sig)))
+                    .collect();
+                (state, rejected)
             }
             Err(_) if accept.is_some() => {
                 return Err(StoreError::Input(
@@ -122,28 +129,52 @@ impl Session {
             }
             Err(e) => return Err(StoreError::Replay(e)),
         };
-        if let Some((seq, hash)) = record.last {
-            if state.head_seq() < seq {
-                return Err(StoreError::Rollback {
-                    last_seq: seq,
-                    log_seq: state.head_seq(),
-                });
+        trust.update(&genesis, |record| {
+            let mut record = record.ok_or(StoreError::NotTrusted {
+                genesis_hash: genesis,
+            })?;
+            check_catalog_id(&record, catalog.catalog_id())?;
+            if let Some((seq, hash)) = record.last {
+                if state.head_seq() < seq {
+                    return Err(StoreError::Rollback {
+                        last_seq: seq,
+                        log_seq: state.head_seq(),
+                    });
+                }
+                if state.hash_at(seq) != Some(hash) {
+                    return Err(StoreError::Fork { seq });
+                }
             }
-            if state.hash_at(seq) != Some(hash) {
-                return Err(StoreError::Fork { seq });
+            record.catalog_id = Some(*catalog.catalog_id());
+            record.last = Some((state.head_seq(), state.head_hash()));
+            if !record.paths.contains(&key) {
+                record.paths.push(key);
             }
-        }
-        record.catalog_id = Some(*catalog.catalog_id());
-        record.last = Some((state.head_seq(), state.head_hash()));
-        if !record.paths.contains(&key) {
-            record.paths.push(key);
-        }
-        trust.save(&record)?;
+            Ok((Some(record), ()))
+        })?;
         Ok(Self {
             catalog,
             state,
             trust,
-            truncate_from: accept,
+            rejected,
+        })
+    }
+
+    /// The log has no entry at seq 1. A trust record that has seen this path with entries
+    /// makes that tampering; otherwise it is a plain replay failure.
+    fn no_genesis(trust: &TrustStore, key: &str) -> Result<StoreError, StoreError> {
+        let failure = ReplayError {
+            seq: 1,
+            reason: "the log has no entry at seq 1",
+        };
+        let known = trust
+            .all()?
+            .iter()
+            .any(|r| r.paths.iter().any(|p| p == key) && r.last.is_some_and(|(seq, _)| seq >= 1));
+        Ok(if known {
+            StoreError::Tampered(failure)
+        } else {
+            StoreError::Replay(failure)
         })
     }
 
@@ -158,13 +189,13 @@ impl Session {
             last: Some((state.head_seq(), state.head_hash())),
             paths: vec![path_key(catalog.path())?],
         };
-        trust.save(&record)?;
+        trust.update(&state.genesis_hash, |_| Ok((Some(record), ())))?;
         trust.trust(&state.genesis_hash, Some(catalog.path()))?;
         Ok(Self {
             catalog,
             state,
             trust,
-            truncate_from: None,
+            rejected: Vec::new(),
         })
     }
 
@@ -263,33 +294,15 @@ impl Session {
         }
     }
 
-    /// The writer re-reads the log and refuses when it moved since it was verified.
-    fn check_head(&self) -> Result<(), StoreError> {
-        let rows = self.catalog.rows()?;
-        let kept = rows
-            .iter()
-            .filter(|r| self.truncate_from.is_none_or(|from| r.seq < from));
-        let mut count = 0u64;
-        let mut last = None;
-        for row in kept {
-            count += 1;
-            last = Some(entry_hash(&row.entry, &row.sig));
-        }
-        if count != self.state.head_seq() || last != Some(self.state.head_hash()) {
-            return Err(StoreError::Conflict);
-        }
-        Ok(())
-    }
-
     /// Signs and appends one entry with its blobs in one transaction, after replaying it
-    /// against the verified state. Returns its sequence.
+    /// against the verified state. The append transaction checks that the log is still the
+    /// one verified (section 11). Returns its sequence.
     pub(crate) fn commit(
         &mut self,
         signer: &Identity,
         ops: Vec<Op>,
         extra: &Append<'_>,
     ) -> Result<u64, StoreError> {
-        self.check_head()?;
         let entry = Entry {
             catalog_id: self.state.catalog_id,
             seq: self.state.head_seq() + 1,
@@ -307,25 +320,19 @@ impl Session {
         };
         let mut next = self.state.clone();
         replay::apply(&mut next, &row).map_err(StoreError::Replay)?;
-        let append = Append {
-            blobs: extra.blobs.clone(),
-            delete_blobs: extra.delete_blobs.clone(),
-            truncate_from: self.truncate_from,
+        let expect = Expect {
+            head_seq: self.state.head_seq(),
+            head_hash: self.state.head_hash(),
+            rejected: self.rejected.clone(),
         };
-        self.catalog.append(&row, &append)?;
-        self.truncate_from = None;
+        self.catalog.append(&row, extra, &expect)?;
+        self.rejected.clear();
         self.state = next;
-        let mut record =
-            self.trust
-                .load(&self.state.genesis_hash)?
-                .ok_or(StoreError::NotTrusted {
-                    genesis_hash: self.state.genesis_hash,
-                })?;
-        let moves_forward = record.last.is_none_or(|(seq, _)| seq < row.seq);
-        if moves_forward {
-            record.last = Some((row.seq, self.state.head_hash()));
-            self.trust.save(&record)?;
-        }
+        let state = &self.state;
+        self.trust
+            .advance(&state.genesis_hash, (row.seq, state.head_hash()), |seq| {
+                state.hash_at(seq)
+            })?;
         Ok(row.seq)
     }
 }

@@ -1,51 +1,31 @@
 //! Writers of `set.create`, `set.grant` and `set.rotate`, and the rotation builder the
 //! revoke and root rotation runs share.
 
-use envs_core::op::{Op, State, Uuid, Wrap};
+use envs_core::op::{Op, Uuid, Wrap};
 use envs_core::rules::valid_set_name;
 use envs_crypto::identity::Identity;
 use envs_crypto::v5::{self, SetEpoch, Use};
 use envs_crypto::{Key32, envelope};
 
+use super::rotation::{self, RotationReport, destroy_ops};
 use super::{new_dek, recipient};
 use crate::error::StoreError;
-use crate::file::{Append, Catalog};
+use crate::file::Append;
 use crate::ids;
 use crate::keys::{Keys, Unlock};
-use crate::read::open_version;
-use crate::replay::state::SecretRec;
 use crate::replay::{CatalogState, set_target};
 use crate::session::{Need, Session};
 
-/// The name of a live secret, from its newest version that opens.
-fn name_of(
-    state: &CatalogState,
-    catalog: &Catalog,
-    keys: &Keys<'_>,
-    secret: &SecretRec,
-) -> Result<String, StoreError> {
-    for v in secret.versions.iter().rev() {
-        if v.state == State::Destroyed {
-            continue;
-        }
-        if let Ok(payload) = open_version(state, catalog, keys, secret, v.number) {
-            return Ok(payload.name);
-        }
-    }
-    Err(StoreError::Input(
-        "a live secret has no readable version; restore its blobs or destroy it first",
-    ))
-}
-
 /// A `set.rotate` for `set_id` under the root key `root` at `root_epoch`, keeping every
-/// current recipient wrap except `drop` and removed identities.
+/// current recipient wrap except `drop` and removed identities. `names` are the live
+/// secrets that stay live, with their names.
 pub(super) fn rotate_op(
     state: &CatalogState,
-    catalog: &Catalog,
     keys: &Keys<'_>,
     set_id: &Uuid,
     root: (&Key32, u32),
     drop: &[&str],
+    names: &[(Uuid, String)],
 ) -> Result<Op, StoreError> {
     let set = state
         .sets
@@ -90,13 +70,10 @@ pub(super) fn rotate_op(
             &dek,
         )?));
     }
-    let mut renames = Vec::new();
-    for secret in state.secrets.values() {
-        if secret.set_id == *set_id && secret.is_live() {
-            let name = name_of(state, catalog, keys, secret)?;
-            renames.push((secret.id, v5::name_mac(&dek, at, &name)));
-        }
-    }
+    let renames = names
+        .iter()
+        .map(|(id, name)| (*id, v5::name_mac(&dek, at, name)))
+        .collect();
     Ok(Op::SetRotate {
         set_id: *set_id,
         epoch: u64::from(epoch),
@@ -205,32 +182,43 @@ impl Session {
         Ok(())
     }
 
-    /// Rotates a set's DEK, leaving out the `revoke` identities (section 6).
+    /// Rotates a set's DEK, leaving out the `revoke` identities (section 6). A live secret
+    /// with no readable version is destroyed in the same entry, before the rotation
+    /// (section 7.3), and reported.
     ///
     /// # Errors
-    /// `Authority` for a non-owner, or a failure to read a live secret's name.
+    /// `Authority` for a non-owner or an owner with no root wrap.
     pub fn set_rotate(
         &mut self,
         signer: &Identity,
         set: &str,
         revoke: &[&str],
-    ) -> Result<(), StoreError> {
+    ) -> Result<RotationReport, StoreError> {
         self.require(signer, Need::Owner)?;
         let set_id = self.set_id(set)?;
         let keys = Keys::new(&self.state, Unlock::Identity(signer))?;
         let rk = keys
             .root()
             .ok_or(StoreError::Authority("the signer has no root wrap"))?;
-        let op = rotate_op(
+        let plan = rotation::plan(&self.state, &self.catalog, &keys, &[set_id])?;
+        let (mut ops, delete_blobs) = destroy_ops(&self.state, &plan.doomed);
+        ops.push(rotate_op(
             &self.state,
-            &self.catalog,
             &keys,
             &set_id,
             (rk, self.state.root.epoch),
             revoke,
-        )?;
+            plan.names(&set_id),
+        )?);
         drop(keys);
-        self.commit(signer, vec![op], &Append::default())?;
-        Ok(())
+        let extra = Append {
+            delete_blobs,
+            ..Append::default()
+        };
+        self.commit(signer, ops, &extra)?;
+        Ok(RotationReport {
+            destroyed: plan.doomed,
+            dropped_password_wraps: 0,
+        })
     }
 }

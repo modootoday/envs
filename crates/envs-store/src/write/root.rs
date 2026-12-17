@@ -1,6 +1,6 @@
 //! Writers of `root.rotate`, `recovery.add` and `root.grant` (sections 6 and 7.2).
 
-use envs_core::op::{Op, PasswordKind, PasswordWrap, Role, Wrap};
+use envs_core::op::{Op, PasswordKind, PasswordWrap, Role, Uuid, Wrap};
 use envs_crypto::identity::Identity;
 use envs_crypto::kdf::Argon2Cost;
 use envs_crypto::recovery::{self, Method};
@@ -8,6 +8,7 @@ use envs_crypto::{Key32, random};
 use zeroize::Zeroizing;
 
 use super::recipient;
+use super::rotation::{self, Plan, RotationReport, destroy_ops};
 use super::sets::rotate_op;
 use crate::error::StoreError;
 use crate::file::{Append, Catalog};
@@ -17,13 +18,14 @@ use crate::replay::{CatalogState, password_cost, root_target};
 use crate::session::{Need, Session};
 
 /// `root.rotate` to a new RK wrapped for every owner except `drop`, then a `set.rotate` for
-/// every set in ascending `set_id` order. Password wraps are dropped (section 1).
+/// every set in ascending `set_id` order, keeping the secrets `plan` names. Recovery and
+/// passphrase wraps are dropped (section 1); returns how many with the operations.
 pub(super) fn root_rotate_ops(
     state: &CatalogState,
-    catalog: &Catalog,
     keys: &Keys<'_>,
     drop: &[&str],
-) -> Result<Vec<Op>, StoreError> {
+    plan: &Plan,
+) -> Result<(Vec<Op>, usize), StoreError> {
     let epoch = state
         .root
         .epoch
@@ -48,9 +50,32 @@ pub(super) fn root_rotate_ops(
         root_wraps,
     }];
     for set_id in state.sets.keys() {
-        ops.push(rotate_op(state, catalog, keys, set_id, (&rk, epoch), drop)?);
+        ops.push(rotate_op(
+            state,
+            keys,
+            set_id,
+            (&rk, epoch),
+            drop,
+            plan.names(set_id),
+        )?);
     }
-    Ok(ops)
+    let dropped = state
+        .root
+        .wraps
+        .iter()
+        .filter(|w| matches!(w, Wrap::Password(_)))
+        .count();
+    Ok((ops, dropped))
+}
+
+/// The plan for rotating every set, so a root rotation can destroy first what no one reads.
+pub(super) fn plan_all(
+    state: &CatalogState,
+    catalog: &Catalog,
+    keys: &Keys<'_>,
+) -> Result<Plan, StoreError> {
+    let every: Vec<Uuid> = state.sets.keys().copied().collect();
+    rotation::plan(state, catalog, keys, &every)
 }
 
 fn password_wrap(
@@ -82,20 +107,32 @@ fn password_wrap(
 }
 
 impl Session {
-    /// A new root key and a new DEK for every set.
+    /// A new root key and a new DEK for every set. Every recovery and passphrase wrap is
+    /// dropped and counted in the report; a live secret with no readable version is
+    /// destroyed first in the same entry (section 7.3).
     ///
     /// # Errors
     /// `Authority` for a non-owner or an owner with no root wrap.
-    pub fn root_rotate(&mut self, signer: &Identity) -> Result<(), StoreError> {
+    pub fn root_rotate(&mut self, signer: &Identity) -> Result<RotationReport, StoreError> {
         self.require(signer, Need::Owner)?;
         let keys = Keys::new(&self.state, Unlock::Identity(signer))?;
         if keys.root().is_none() {
             return Err(StoreError::Authority("the signer has no root wrap"));
         }
-        let ops = root_rotate_ops(&self.state, &self.catalog, &keys, &[])?;
+        let plan = plan_all(&self.state, &self.catalog, &keys)?;
+        let (mut ops, delete_blobs) = destroy_ops(&self.state, &plan.doomed);
+        let (rotation, dropped) = root_rotate_ops(&self.state, &keys, &[], &plan)?;
+        ops.extend(rotation);
         drop(keys);
-        self.commit(signer, ops, &Append::default())?;
-        Ok(())
+        let extra = Append {
+            delete_blobs,
+            ..Append::default()
+        };
+        self.commit(signer, ops, &extra)?;
+        Ok(RotationReport {
+            destroyed: plan.doomed,
+            dropped_password_wraps: dropped,
+        })
     }
 
     /// Adds a recovery-code root wrap and returns the new code. The code is never stored.

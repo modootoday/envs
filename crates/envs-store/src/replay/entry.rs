@@ -1,7 +1,7 @@
 //! Entry-level rules (section 5): encoding, sequence, chain, catalog id, time, authority,
 //! signature, and the genesis entry.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use envs_core::op::{Entry, Op, Role, Uuid, decode_entry, encode_entry};
 use envs_core::rules::{valid_seq, valid_time, valid_uuid_v7};
@@ -105,6 +105,8 @@ fn genesis_checked(catalog_id: &Uuid, row: &LogRow) -> Checked<CatalogState> {
         salts: HashSet::new(),
         payload_hashes: HashSet::new(),
         passphrase_wraps: Vec::new(),
+        live_index: HashMap::new(),
+        set_names: HashMap::new(),
     };
     check_keys(&state, x25519, ed25519)?;
     let fp = fingerprint(x25519, ed25519);

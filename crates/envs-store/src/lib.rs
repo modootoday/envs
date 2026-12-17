@@ -14,10 +14,10 @@ pub mod trust;
 mod write;
 
 pub use error::{ReadError, ReplayError, StoreError};
-pub use file::{Catalog, LogRow};
+pub use file::{Catalog, Expect, LogRow};
 pub use keys::{Keys, Unlock};
 pub use read::{Secret, Selector};
 pub use replay::{CatalogState, replay};
 pub use session::Session;
 pub use trust::{TrustRecord, TrustStore};
-pub use write::PutOptions;
+pub use write::{PutOptions, RotationReport};

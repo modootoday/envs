@@ -12,11 +12,21 @@ use crate::replay::state::SetRec;
 use crate::replay::{CatalogState, root_target, set_target};
 
 /// How a reader or writer proves access.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub enum Unlock<'a> {
     Identity(&'a Identity),
     RecoveryCode(&'a str),
     Passphrase(&'a str),
+}
+
+impl std::fmt::Debug for Unlock<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Identity(id) => f.debug_tuple("Identity").field(id).finish(),
+            Self::RecoveryCode(_) => f.write_str("RecoveryCode(<redacted>)"),
+            Self::Passphrase(_) => f.write_str("Passphrase(<redacted>)"),
+        }
+    }
 }
 
 /// Keys reached from one unlock method against one verified state.
@@ -122,27 +132,46 @@ impl<'s> Keys<'s> {
         }
     }
 
+    /// The current DEK through the identity's set wrap, if it has one.
+    fn wrapped_dek(&self, set: &SetRec) -> Option<Result<Key32, ReadError>> {
+        let (fp, secret) = self.identity.as_ref()?;
+        let rec = set.current();
+        let w = rec.wraps.iter().find(|w| w.holder == *fp)?;
+        let info = v5::wrap_recipient_info(
+            &self.state.catalog_id,
+            &set_target(&set.id, rec.epoch),
+            &w.wrap_id,
+            fp,
+        );
+        Some(
+            hpke_wrap::open(secret, &info, &w.wrapped)
+                .map_err(|_| ReadError::Envelope)
+                .and_then(|dek| self.check_commit(set, rec.epoch, &dek).map(|()| dek)),
+        )
+    }
+
+    /// A set wrap that does not open falls back to the root path before giving up, so one
+    /// bad wrap written by an owner does not lock another owner out of the set.
     fn current_dek(&self, set: &SetRec) -> Result<Key32, ReadError> {
+        let wrapped = match self.wrapped_dek(set) {
+            Some(Ok(dek)) => return Ok(dek),
+            Some(Err(e)) => Some(e),
+            None => None,
+        };
+        match (&self.root, wrapped) {
+            (Some(_), _) => self.root_dek(set),
+            (None, Some(e)) => Err(e),
+            (None, None) => Err(ReadError::NoAccess),
+        }
+    }
+
+    fn root_dek(&self, set: &SetRec) -> Result<Key32, ReadError> {
         let rec = set.current();
         let at = SetEpoch {
             catalog_id: &self.state.catalog_id,
             set_id: &set.id,
             epoch: rec.epoch,
         };
-        if let Some((fp, secret)) = &self.identity
-            && let Some(w) = rec.wraps.iter().find(|w| w.holder == *fp)
-        {
-            let info = v5::wrap_recipient_info(
-                &self.state.catalog_id,
-                &set_target(&set.id, rec.epoch),
-                &w.wrap_id,
-                fp,
-            );
-            let dek =
-                hpke_wrap::open(secret, &info, &w.wrapped).map_err(|_| ReadError::Envelope)?;
-            self.check_commit(set, rec.epoch, &dek)?;
-            return Ok(dek);
-        }
         let root = self.root.as_ref().ok_or(ReadError::NoAccess)?;
         if rec.root_epoch != self.state.root.epoch {
             return Err(ReadError::KeyEpoch);

@@ -1,6 +1,6 @@
 //! The replay state: everything a log replay produces, and nothing it did not check.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use envs_core::op::{Hash, Key, Mac, PasswordWrap, RecipientWrap, Role, State, Uuid, Wrap};
 
@@ -122,6 +122,9 @@ pub struct CatalogState {
     pub(crate) payload_hashes: HashSet<Hash>,
     /// Every passphrase wrap ever written; a writer tries a new passphrase against them.
     pub passphrase_wraps: Vec<PasswordWrap>,
+    /// Live secrets by `(set_id, name_mac)`, so a lookup is not a scan of every secret.
+    pub(crate) live_index: HashMap<(Uuid, Mac), Uuid>,
+    pub(crate) set_names: HashMap<String, Uuid>,
 }
 
 impl CatalogState {
@@ -165,7 +168,7 @@ impl CatalogState {
 
     #[must_use]
     pub fn set_by_name(&self, name: &str) -> Option<&SetRec> {
-        self.sets.values().find(|s| s.name == name)
+        self.set_names.get(name).and_then(|id| self.sets.get(id))
     }
 
     #[must_use]
@@ -179,9 +182,10 @@ impl CatalogState {
     /// The live secret of a set with this `name_mac`.
     #[must_use]
     pub fn live_secret(&self, set_id: &Uuid, name_mac: &Mac) -> Option<&SecretRec> {
+        let id = self.live_index.get(&(*set_id, *name_mac))?;
         self.secrets
-            .values()
-            .find(|s| s.set_id == *set_id && s.name_mac == *name_mac && s.is_live())
+            .get(id)
+            .filter(|s| s.set_id == *set_id && s.name_mac == *name_mac && s.is_live())
     }
 
     /// Hashes of every version's blob, for the missing and unreferenced blob reports.

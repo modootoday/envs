@@ -78,6 +78,7 @@ pub(super) fn put(state: &mut CatalogState, ctx: &Ctx<'_>, op: &Op) -> Checked<(
     if state.live_secret(set_id, name_mac).is_some() {
         return Err("name_mac equals that of a live secret of the set");
     }
+    state.live_index.insert((*set_id, *name_mac), *secret_id);
     state.secrets.insert(
         *secret_id,
         SecretRec {
@@ -123,6 +124,12 @@ pub(super) fn state(state: &mut CatalogState, ctx: &Ctx<'_>, op: &StateChange<'_
     }
     version.state = op.to;
     version.destroy_at = op.destroy_at.map(str::to_owned);
+    if !secret.is_live() {
+        let key = (secret.set_id, secret.name_mac);
+        if state.live_index.get(&key) == Some(&secret.id) {
+            state.live_index.remove(&key);
+        }
+    }
     Ok(())
 }
 

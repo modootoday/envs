@@ -33,6 +33,7 @@ pub(super) fn create(state: &mut CatalogState, ctx: &Ctx<'_>, op: &Create<'_>) -
     }
     key_envelope(op.dek_under_root, state.root.epoch)?;
     let wraps = checks::set_wraps(state, op.wraps, op.set_id, 1)?;
+    state.set_names.insert(op.name.to_owned(), *op.set_id);
     state.sets.insert(
         *op.set_id,
         SetRec {
@@ -114,9 +115,15 @@ pub(super) fn rotate(state: &mut CatalogState, ctx: &Ctx<'_>, op: &Rotate<'_>) -
     if !op.renames.iter().all(|(_, mac)| macs.insert(*mac)) {
         return Err("renames repeat a name_mac");
     }
+    for (id, _) in op.renames {
+        if let Some(secret) = state.secrets.get(id) {
+            state.live_index.remove(&(*op.set_id, secret.name_mac));
+        }
+    }
     for (id, mac) in op.renames {
         if let Some(secret) = state.secrets.get_mut(id) {
             secret.name_mac = *mac;
+            state.live_index.insert((*op.set_id, *mac), *id);
         }
     }
     let root_epoch = state.root.epoch;

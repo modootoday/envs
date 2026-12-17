@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Temp, catalog_path, ident, world};
-use envs_store::{Catalog, ReadError, Selector, Session, StoreError, Unlock};
+use envs_store::{Catalog, ReadError, Selector, Session, StoreError, TrustStore, Unlock};
 use rusqlite::{Connection, params};
 
 const NOW: &str = "2026-12-17T00:00:00.000Z";
@@ -39,14 +39,151 @@ fn wal_header_is_refused() {
     let w = world("wal");
     let path = catalog_path(&w);
     drop(w.session);
-    let mut bytes = std::fs::read(&path).unwrap();
-    bytes[18] = 2;
-    bytes[19] = 2;
-    std::fs::write(&path, bytes).unwrap();
+    let clean = std::fs::read(&path).unwrap();
+    for (b18, b19) in [(2, 2), (1, 2), (2, 1)] {
+        let mut bytes = clean.clone();
+        bytes[18] = b18;
+        bytes[19] = b19;
+        std::fs::write(&path, bytes).unwrap();
+        assert!(matches!(
+            Catalog::open(&path),
+            Err(StoreError::File("the file header selects WAL"))
+        ));
+    }
+}
+
+#[test]
+fn a_row_below_seq_1_or_a_missing_genesis_is_refused() {
+    let w = world("seqzero");
+    let path = catalog_path(&w);
+    drop(w.session);
+    let copy = w.temp.path("copy.db");
+    std::fs::copy(&path, &copy).unwrap();
+    raw(&copy)
+        .execute(
+            "INSERT INTO log (seq, entry, sig) VALUES (0, x'00', zeroblob(64))",
+            [],
+        )
+        .unwrap();
     assert!(matches!(
-        Catalog::open(&path),
-        Err(StoreError::File("the file header selects WAL"))
+        Catalog::open(&copy),
+        Err(StoreError::File("log.seq is not positive"))
     ));
+    raw(&path)
+        .execute("DELETE FROM log WHERE seq = 1", [])
+        .unwrap();
+    assert!(matches!(
+        Session::open(&path, w.temp.trust("state"), None),
+        Err(StoreError::Tampered(e)) if e.seq == 1
+    ));
+    assert!(matches!(
+        Session::open(&path, w.temp.trust("fresh"), None),
+        Err(StoreError::Replay(e)) if e.seq == 1
+    ));
+}
+
+#[test]
+fn a_writer_whose_log_moved_gets_a_conflict() {
+    let mut w = world("moved");
+    let path = catalog_path(&w);
+    let mut other = Session::open(&path, w.temp.trust("state"), None).unwrap();
+    other.set_create(&w.owner, "c", &[]).unwrap();
+    assert!(matches!(
+        w.session.set_create(&w.owner, "d", &[]),
+        Err(StoreError::Conflict)
+    ));
+    let s = Session::open(&path, w.temp.trust("state"), None).unwrap();
+    assert!(s.state().set_by_name("c").is_some());
+}
+
+#[test]
+fn truncation_never_erases_a_concurrent_append() {
+    let temp = Temp::new("truncrace");
+    let owner = ident();
+    let path = temp.path("c.db");
+    let mut s = Session::create(&path, &owner, "o", temp.trust("state")).unwrap();
+    s.set_create(&owner, "a", &[]).unwrap();
+    drop(s);
+    let other = temp.trust("other");
+    let genesis = Catalog::open(&path)
+        .and_then(|c| envs_store::replay(c.catalog_id(), &c.rows()?).map_err(StoreError::Replay))
+        .unwrap()
+        .genesis_hash;
+    other.trust(&genesis, None).unwrap();
+    let mut ahead = Session::open(&path, other, None).unwrap();
+    ahead.set_create(&owner, "b", &[]).unwrap();
+    drop(ahead);
+    raw(&path)
+        .execute("UPDATE log SET sig = zeroblob(64) WHERE seq = 3", [])
+        .unwrap();
+    let mut slow = Session::open_accepting_truncation(&path, temp.trust("state"), None, 3).unwrap();
+    let third = temp.trust("third");
+    third.trust(&genesis, None).unwrap();
+    let mut fast = Session::open_accepting_truncation(&path, third, None, 3).unwrap();
+    fast.set_create(&owner, "fast", &[]).unwrap();
+    assert!(matches!(
+        slow.set_create(&owner, "slow", &[]),
+        Err(StoreError::Conflict)
+    ));
+    let s = Session::open(&path, temp.trust("third"), None).unwrap();
+    assert!(s.state().set_by_name("fast").is_some());
+    assert!(s.state().set_by_name("slow").is_none());
+}
+
+#[test]
+fn trust_records_are_private_locked_and_never_move_backward() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world("trustlock");
+    let genesis = w.session.state().genesis_hash;
+    let head = w.session.state().head_seq();
+    let hashes = w.session.state().hashes.clone();
+    let store = w.temp.trust("state");
+    let at = |seq: u64| hashes.get(usize::try_from(seq).ok()? - 1).copied();
+    let last = |store: &TrustStore| store.load(&genesis).unwrap().unwrap().last.unwrap();
+    store
+        .advance(&genesis, (head - 1, at(head - 1).unwrap()), at)
+        .unwrap();
+    assert_eq!(last(&store).0, head);
+    store
+        .reset(&genesis, head - 1, &at(head - 1).unwrap())
+        .unwrap();
+    store
+        .advance(&genesis, (head, at(head).unwrap()), at)
+        .unwrap();
+    assert_eq!(last(&store), (head, at(head).unwrap()));
+    store.reset(&genesis, 2, &[9; 32]).unwrap();
+    assert!(matches!(
+        store.advance(&genesis, (head, at(head).unwrap()), at),
+        Err(StoreError::Fork { seq: 2 })
+    ));
+    let leftovers = std::fs::read_dir(w.temp.path("state"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_none_or(|e| e != "trust" && e != "lock"))
+        .count();
+    assert_eq!(leftovers, 0);
+
+    let record = std::fs::read_dir(w.temp.path("state"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "trust"))
+        .unwrap();
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(
+        store.load(&genesis),
+        Err(StoreError::TrustRecord(_))
+    ));
+    let open_dir = w.temp.path("open");
+    std::fs::create_dir(&open_dir).unwrap();
+    std::fs::set_permissions(&open_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        TrustStore::new(&open_dir),
+        Err(StoreError::TrustRecord(_))
+    ));
+    let fresh_dir = w.temp.path("made");
+    TrustStore::new(&fresh_dir).unwrap();
+    let bits = std::fs::metadata(&fresh_dir).unwrap().permissions().mode();
+    assert_eq!(bits & 0o777, 0o700);
 }
 
 #[test]

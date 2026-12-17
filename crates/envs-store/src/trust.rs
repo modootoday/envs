@@ -2,7 +2,7 @@
 //! directory, never next to the catalog. Encoded as deterministic CBOR.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ use crate::error::StoreError;
 const TAG: &str = "envs-trust";
 const VERSION: u64 = 1;
 const SUFFIX: &str = ".trust";
+const LOCK: &str = "store.lock";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustRecord {
@@ -106,16 +107,69 @@ pub fn path_key(path: &Path) -> Result<String, StoreError> {
     Ok(fs::canonicalize(path)?.to_string_lossy().into_owned())
 }
 
+/// Refuses a trust directory or record that group or other can read or write.
+#[cfg(unix)]
+fn private(meta: &fs::Metadata, what: &'static str) -> Result<(), StoreError> {
+    use std::os::unix::fs::PermissionsExt;
+    let group_or_other = meta.permissions().mode() & 0o077;
+    if group_or_other == 0 {
+        Ok(())
+    } else {
+        Err(StoreError::TrustRecord(what))
+    }
+}
+
+#[cfg(not(unix))]
+fn private(_meta: &fs::Metadata, _what: &'static str) -> Result<(), StoreError> {
+    Ok(())
+}
+
+fn read_record(path: &Path) -> Result<Option<TrustRecord>, StoreError> {
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    private(
+        &file.metadata()?,
+        "a trust record is open to group or other",
+    )?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    TrustRecord::decode(&bytes).map(Some)
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Held while a record is loaded, compared and saved; released when dropped.
+struct StoreLock {
+    _file: fs::File,
+}
+
 impl TrustStore {
-    /// Uses `dir`, creating it with mode 0700 when missing.
+    /// Uses `dir`, creating it with mode 0700 when missing. Refuses a directory that group
+    /// or other can read or write.
     ///
     /// # Errors
-    /// When the directory cannot be created.
+    /// When the directory cannot be created or is not private.
     pub fn new(dir: &Path) -> Result<Self, StoreError> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
+        private(
+            &fs::metadata(dir)?,
+            "the trust directory is open to group or other",
+        )?;
         Ok(Self {
             dir: dir.to_path_buf(),
         })
@@ -126,41 +180,100 @@ impl TrustStore {
             .join(format!("{}{SUFFIX}", envs_crypto::hex::lower(genesis_hash)))
     }
 
-    /// # Errors
-    /// When the file exists but cannot be read or decoded.
-    pub fn load(&self, genesis_hash: &Hash) -> Result<Option<TrustRecord>, StoreError> {
-        match fs::read(self.file_of(genesis_hash)) {
-            Ok(bytes) => {
-                let record = TrustRecord::decode(&bytes)?;
-                if record.genesis_hash != *genesis_hash {
-                    return Err(StoreError::TrustRecord("file name and genesis hash differ"));
-                }
-                Ok(Some(record))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+    /// An exclusive advisory lock over the whole store.
+    fn lock(&self) -> Result<StoreLock, StoreError> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(self.dir.join(LOCK))?;
+        file.lock()?;
+        Ok(StoreLock { _file: file })
     }
 
-    /// Writes the record through a temporary file and a rename, mode 0600.
+    /// # Errors
+    /// When the file exists but cannot be read, is not private, or does not decode.
+    pub fn load(&self, genesis_hash: &Hash) -> Result<Option<TrustRecord>, StoreError> {
+        let record = read_record(&self.file_of(genesis_hash))?;
+        if record
+            .as_ref()
+            .is_some_and(|r| r.genesis_hash != *genesis_hash)
+        {
+            return Err(StoreError::TrustRecord("file name and genesis hash differ"));
+        }
+        Ok(record)
+    }
+
+    /// Writes the record durably: a new 0600 temporary file with a random name, synced,
+    /// renamed over the record, then the directory synced. The caller holds the lock.
+    fn write(&self, record: &TrustRecord) -> Result<(), StoreError> {
+        let target = self.file_of(&record.genesis_hash);
+        let suffix = envs_crypto::hex::lower(&envs_crypto::random::bytes::<8>()?);
+        let temp = target.with_extension(format!("trust.{suffix}.tmp"));
+        let written = write_synced(&temp, &record.encode()).and_then(|()| {
+            fs::rename(&temp, &target)?;
+            Ok(())
+        });
+        if written.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        written?;
+        fs::File::open(&self.dir)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Loads, changes and saves one record under the store lock. `change` sees the record
+    /// as it is now on disk and returns the record to write, if any, and a result.
     ///
     /// # Errors
-    /// On any I/O failure.
-    pub fn save(&self, record: &TrustRecord) -> Result<(), StoreError> {
-        let target = self.file_of(&record.genesis_hash);
-        let temp = target.with_extension("trust.tmp");
-        {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&temp)?;
-            file.write_all(&record.encode())?;
-            file.sync_all()?;
+    /// What `change` returns, or an I/O or record failure.
+    pub fn update<R>(
+        &self,
+        genesis_hash: &Hash,
+        change: impl FnOnce(Option<TrustRecord>) -> Result<(Option<TrustRecord>, R), StoreError>,
+    ) -> Result<R, StoreError> {
+        let _lock = self.lock()?;
+        let (record, out) = change(self.load(genesis_hash)?)?;
+        if let Some(record) = record {
+            if record.genesis_hash != *genesis_hash {
+                return Err(StoreError::TrustRecord(
+                    "an update changed the genesis hash",
+                ));
+            }
+            self.write(&record)?;
         }
-        fs::rename(&temp, &target)?;
-        Ok(())
+        Ok(out)
+    }
+
+    /// Moves `last` forward to `(seq, hash)` after an append. It never moves backward: a
+    /// record already at or past `seq` is left alone, and one whose `last` is not on the
+    /// writer's chain (`hash_at`) is a fork.
+    ///
+    /// # Errors
+    /// `NotTrusted`, `Fork`, or an I/O failure.
+    pub fn advance(
+        &self,
+        genesis_hash: &Hash,
+        (seq, hash): (u64, Hash),
+        hash_at: impl Fn(u64) -> Option<Hash>,
+    ) -> Result<(), StoreError> {
+        self.update(genesis_hash, |record| {
+            let mut record = record.ok_or(StoreError::NotTrusted {
+                genesis_hash: *genesis_hash,
+            })?;
+            if let Some((at, known)) = record.last {
+                if at >= seq {
+                    return Ok((None, ()));
+                }
+                if hash_at(at) != Some(known) {
+                    return Err(StoreError::Fork { seq: at });
+                }
+            }
+            record.last = Some((seq, hash));
+            Ok((Some(record), ()))
+        })
     }
 
     /// Every record in the store.
@@ -171,8 +284,10 @@ impl TrustStore {
         let mut out = Vec::new();
         for item in fs::read_dir(&self.dir)? {
             let path = item?.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("trust") {
-                out.push(TrustRecord::decode(&fs::read(&path)?)?);
+            if path.extension().and_then(|e| e.to_str()) == Some("trust")
+                && let Some(record) = read_record(&path)?
+            {
+                out.push(record);
             }
         }
         Ok(out)
@@ -196,6 +311,7 @@ impl TrustStore {
     /// # Errors
     /// On any I/O failure.
     pub fn trust(&self, genesis_hash: &Hash, path: Option<&Path>) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
         let mut record = self.load(genesis_hash)?.unwrap_or(TrustRecord {
             catalog_id: None,
             genesis_hash: *genesis_hash,
@@ -207,14 +323,14 @@ impl TrustStore {
             for mut other in self.all()? {
                 if other.genesis_hash != *genesis_hash && other.paths.contains(&key) {
                     other.paths.retain(|p| *p != key);
-                    self.save(&other)?;
+                    self.write(&other)?;
                 }
             }
             if !record.paths.contains(&key) {
                 record.paths.push(key);
             }
         }
-        self.save(&record)
+        self.write(&record)
     }
 
     /// The explicit reset of section 9.2 step 4: names the entry to trust, even backward.
@@ -227,10 +343,12 @@ impl TrustStore {
         seq: u64,
         entry_hash: &Hash,
     ) -> Result<(), StoreError> {
-        let mut record = self.load(genesis_hash)?.ok_or(StoreError::NotTrusted {
-            genesis_hash: *genesis_hash,
-        })?;
-        record.last = Some((seq, *entry_hash));
-        self.save(&record)
+        self.update(genesis_hash, |record| {
+            let mut record = record.ok_or(StoreError::NotTrusted {
+                genesis_hash: *genesis_hash,
+            })?;
+            record.last = Some((seq, *entry_hash));
+            Ok((Some(record), ()))
+        })
     }
 }

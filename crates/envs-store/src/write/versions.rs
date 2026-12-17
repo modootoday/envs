@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use envs_core::op::{Op, State, Uuid};
+use envs_core::op::{Op, Role, State, Uuid};
 use envs_core::rules::{valid_alias_name, valid_secret_name, valid_time};
 use envs_crypto::envelope;
 use envs_crypto::identity::Identity;
@@ -140,7 +140,34 @@ impl Session {
         let set_id = self.set_id(set)?;
         self.require(signer, Need::WriteSet(set_id))?;
         let (_, secret_id) = self.secret_id(signer, set, name)?;
-        let version = self.state.secrets[&secret_id]
+        self.version_state_by_id(signer, &set_id, &secret_id, number, state, destroy_at)
+    }
+
+    /// Changes a version's state by ids, so an owner can destroy a secret whose name no
+    /// version reveals. `destroyed` deletes its blob in the same transaction.
+    ///
+    /// # Errors
+    /// `Authority` unless an owner or a writer holding the set; `Input` for an unknown
+    /// secret or version, or a bad `destroy_at`.
+    pub fn version_state_by_id(
+        &mut self,
+        signer: &Identity,
+        set_id: &Uuid,
+        secret_id: &Uuid,
+        number: u64,
+        state: State,
+        destroy_at: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.require(signer, Need::WriteSet(*set_id))?;
+        if destroy_at.is_some_and(|t| !valid_time(t)) {
+            return Err(StoreError::Input("destroy_at is not a valid time"));
+        }
+        let version = self
+            .state
+            .secrets
+            .get(secret_id)
+            .filter(|s| s.set_id == *set_id)
+            .ok_or(StoreError::Input("no such secret in the set"))?
             .version(number)
             .ok_or(StoreError::Input("no such version"))?;
         let mut extra = Append::default();
@@ -148,14 +175,68 @@ impl Session {
             extra.delete_blobs.push(version.payload_hash);
         }
         let op = Op::VersionState {
-            set_id,
-            secret_id,
+            set_id: *set_id,
+            secret_id: *secret_id,
             number,
             state,
             destroy_at: destroy_at.map(str::to_owned),
         };
         self.commit(signer, vec![op], &extra)?;
         Ok(())
+    }
+
+    /// Section 10: appends `destroyed`, in one entry, for every `destroy_scheduled` version
+    /// whose `destroy_at` is at or before `now`, in the sets the signer may write. Returns
+    /// `(secret_id, number)` of each; nothing is appended when there is none.
+    ///
+    /// # Errors
+    /// `Input` for an invalid `now`, `Authority` for a reader or a stranger.
+    pub fn finalize_due_destroys(
+        &mut self,
+        signer: &Identity,
+        now: &str,
+    ) -> Result<Vec<(Uuid, u64)>, StoreError> {
+        if !valid_time(now) {
+            return Err(StoreError::Input("now is not a valid time"));
+        }
+        let role = self.require_any_writer(signer)?;
+        let fp = signer.fingerprint();
+        let mut ops = Vec::new();
+        let mut extra = Append::default();
+        let mut done = Vec::new();
+        for secret in self.state.secrets.values() {
+            if role != Role::Owner && !self.state.holds(&fp, &secret.set_id) {
+                continue;
+            }
+            for v in &secret.versions {
+                let due = v.state == State::DestroyScheduled
+                    && v.destroy_at.as_deref().is_some_and(|t| t <= now);
+                if due {
+                    ops.push(Op::VersionState {
+                        set_id: secret.set_id,
+                        secret_id: secret.id,
+                        number: v.number,
+                        state: State::Destroyed,
+                        destroy_at: None,
+                    });
+                    extra.delete_blobs.push(v.payload_hash);
+                    done.push((secret.id, v.number));
+                }
+            }
+        }
+        if !ops.is_empty() {
+            self.commit(signer, ops, &extra)?;
+        }
+        Ok(done)
+    }
+
+    fn require_any_writer(&self, signer: &Identity) -> Result<Role, StoreError> {
+        match self.state.role_of(&signer.fingerprint()) {
+            Some(role @ (Role::Owner | Role::Writer)) => Ok(role),
+            _ => Err(StoreError::Authority(
+                "only an owner or a writer may change version states",
+            )),
+        }
     }
 
     /// Replaces a secret's aliases, sealed under the set's current epoch.

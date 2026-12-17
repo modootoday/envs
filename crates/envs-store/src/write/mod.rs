@@ -4,9 +4,11 @@
 
 mod identity;
 mod root;
+mod rotation;
 mod sets;
 mod versions;
 
+pub use rotation::RotationReport;
 pub use versions::PutOptions;
 
 use std::path::Path;
@@ -17,7 +19,7 @@ use envs_crypto::v5::{self, SetEpoch, entry_message};
 use envs_crypto::{Key32, envelope, hpke_wrap};
 
 use crate::error::StoreError;
-use crate::file::{Append, Catalog, LogRow};
+use crate::file::{Append, Catalog, Expect, LogRow};
 use crate::ids;
 use crate::replay::{self, CatalogState, root_target};
 use crate::session::Session;
@@ -105,7 +107,7 @@ impl Session {
         let state: CatalogState =
             replay::replay(&catalog_id, std::slice::from_ref(&row)).map_err(StoreError::Replay)?;
         let mut catalog = Catalog::create(path, &catalog_id)?;
-        catalog.append(&row, &Append::default())?;
+        catalog.append(&row, &Append::default(), &Expect::default())?;
         Self::created(catalog, state, trust)
     }
 }

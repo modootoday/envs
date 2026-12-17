@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use envs_core::op::{Entry, Role, decode_entry, encode_entry};
+use envs_core::op::{Entry, Hash, Op, Role, decode_entry, encode_entry};
 use envs_crypto::identity::Identity;
 use envs_crypto::v5::entry_message;
 use envs_store::{CatalogState, LogRow, ReplayError, Session, TrustStore, replay};
@@ -129,6 +129,40 @@ pub fn world(tag: &str) -> World {
         reader,
         writer_fp,
         reader_fp,
+    }
+}
+
+/// Signs `ops` as the next entry after `state` and stores it with `blobs` straight into the
+/// file, bypassing the writer: what a hostile or buggy member of the catalog could append.
+pub fn append_raw(
+    path: &Path,
+    state: &CatalogState,
+    signer: &Identity,
+    ops: Vec<Op>,
+    blobs: &[(Hash, Vec<u8>)],
+) {
+    let entry = Entry {
+        catalog_id: state.catalog_id,
+        seq: state.head_seq() + 1,
+        prev: state.head_hash(),
+        time: envs_store::ids::now(),
+        signer: signer.fingerprint(),
+        ops,
+    };
+    let bytes = encode_entry(&entry);
+    let sig = signer.sign(&entry_message(&bytes));
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute(
+        "INSERT INTO log (seq, entry, sig) VALUES (?1, ?2, ?3)",
+        rusqlite::params![i64::try_from(entry.seq).unwrap(), &bytes, &sig[..]],
+    )
+    .unwrap();
+    for (hash, bytes) in blobs {
+        conn.execute(
+            "INSERT INTO blobs (hash, bytes) VALUES (?1, ?2)",
+            rusqlite::params![&hash[..], bytes],
+        )
+        .unwrap();
     }
 }
 

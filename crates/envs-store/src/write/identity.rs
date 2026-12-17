@@ -4,7 +4,8 @@ use envs_core::op::{Op, Role, RoleChange, Uuid};
 use envs_crypto::identity::{Identity, fingerprint};
 
 use super::recipient;
-use super::root::root_rotate_ops;
+use super::root::{plan_all, root_rotate_ops};
+use super::rotation::{self, RotationReport, destroy_ops};
 use super::sets::rotate_op;
 use crate::error::StoreError;
 use crate::file::Append;
@@ -55,6 +56,11 @@ impl Session {
     /// Changes an identity's role. Lowering or removing an owner rotates the root and every
     /// set; removing a non-owner rotates every set it holds without it (section 6).
     ///
+    /// A live secret with no readable version in a rotated set is destroyed first (section
+    /// 7.3): in the same entry before `identity.role` for a non-owner, and in a separate
+    /// entry before it for an owner, whose entry may hold nothing else. The report names
+    /// them and counts the recovery and passphrase wraps a root rotation dropped.
+    ///
     /// # Errors
     /// `Authority` for a non-owner or when an owner lowers itself; `Input` for an unknown or
     /// removed identity.
@@ -63,7 +69,7 @@ impl Session {
         signer: &Identity,
         target: &str,
         change: RoleChange,
-    ) -> Result<(), StoreError> {
+    ) -> Result<RotationReport, StoreError> {
         self.require(signer, Need::Owner)?;
         let before = self
             .state
@@ -84,45 +90,88 @@ impl Session {
                 "an owner cannot lower or remove itself",
             ));
         }
-        let mut ops = vec![Op::IdentityRole {
+        let role_op = Op::IdentityRole {
             fingerprint: target.to_owned(),
             change,
-        }];
-        let keys = Keys::new(&self.state, Unlock::Identity(signer))?;
+        };
         if before == Role::Owner && change != RoleChange::To(Role::Owner) {
-            if keys.root().is_none() {
-                return Err(StoreError::Authority("the signer has no root wrap"));
-            }
-            ops.extend(root_rotate_ops(
+            return self.lower_owner(signer, target, role_op);
+        }
+        if change != RoleChange::Removed {
+            self.commit(signer, vec![role_op], &Append::default())?;
+            return Ok(RotationReport::default());
+        }
+        let keys = Keys::new(&self.state, Unlock::Identity(signer))?;
+        let rk = keys
+            .root()
+            .ok_or(StoreError::Authority("the signer has no root wrap"))?;
+        let held: Vec<Uuid> = self
+            .state
+            .sets
+            .values()
+            .filter(|s| s.current().wraps.iter().any(|w| w.holder == target))
+            .map(|s| s.id)
+            .collect();
+        let plan = rotation::plan(&self.state, &self.catalog, &keys, &held)?;
+        let (mut ops, delete_blobs) = destroy_ops(&self.state, &plan.doomed);
+        ops.push(role_op);
+        for set_id in &held {
+            ops.push(rotate_op(
                 &self.state,
-                &self.catalog,
                 &keys,
+                set_id,
+                (rk, self.state.root.epoch),
                 &[target],
+                plan.names(set_id),
             )?);
-        } else if change == RoleChange::Removed {
-            let rk = keys
-                .root()
-                .ok_or(StoreError::Authority("the signer has no root wrap"))?;
-            let held: Vec<Uuid> = self
-                .state
-                .sets
-                .values()
-                .filter(|s| s.current().wraps.iter().any(|w| w.holder == target))
-                .map(|s| s.id)
-                .collect();
-            for set_id in &held {
-                ops.push(rotate_op(
-                    &self.state,
-                    &self.catalog,
-                    &keys,
-                    set_id,
-                    (rk, self.state.root.epoch),
-                    &[target],
-                )?);
-            }
         }
         drop(keys);
+        let extra = Append {
+            delete_blobs,
+            ..Append::default()
+        };
+        self.commit(signer, ops, &extra)?;
+        Ok(RotationReport {
+            destroyed: plan.doomed,
+            dropped_password_wraps: 0,
+        })
+    }
+
+    /// Lowering or removing an owner: the destroys section 7.3 needs go in their own entry
+    /// first, because the lowering entry may hold nothing but its root and set rotations.
+    fn lower_owner(
+        &mut self,
+        signer: &Identity,
+        target: &str,
+        role_op: Op,
+    ) -> Result<RotationReport, StoreError> {
+        let keys = Keys::new(&self.state, Unlock::Identity(signer))?;
+        if keys.root().is_none() {
+            return Err(StoreError::Authority("the signer has no root wrap"));
+        }
+        let doomed = plan_all(&self.state, &self.catalog, &keys)?.doomed;
+        drop(keys);
+        if !doomed.is_empty() {
+            let (ops, delete_blobs) = destroy_ops(&self.state, &doomed);
+            let extra = Append {
+                delete_blobs,
+                ..Append::default()
+            };
+            self.commit(signer, ops, &extra)?;
+        }
+        let keys = Keys::new(&self.state, Unlock::Identity(signer))?;
+        let plan = plan_all(&self.state, &self.catalog, &keys)?;
+        if !plan.doomed.is_empty() {
+            return Err(StoreError::Conflict);
+        }
+        let (rotation, dropped) = root_rotate_ops(&self.state, &keys, &[target], &plan)?;
+        drop(keys);
+        let mut ops = vec![role_op];
+        ops.extend(rotation);
         self.commit(signer, ops, &Append::default())?;
-        Ok(())
+        Ok(RotationReport {
+            destroyed: doomed,
+            dropped_password_wraps: dropped,
+        })
     }
 }
