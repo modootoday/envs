@@ -218,7 +218,8 @@ impl Reader<'_> {
                 if count > self.bytes.len() - self.at {
                     return Err(CborError::Truncated);
                 }
-                let mut items = Vec::with_capacity(count);
+                // A claimed count only bounds the input left, so growth follows the items read.
+                let mut items = Vec::with_capacity(count.min(64));
                 for _ in 0..count {
                     items.push(self.value(depth + 1)?);
                 }

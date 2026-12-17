@@ -326,12 +326,12 @@ fn op_from(value: Value) -> Shaped<Op> {
     let mut it = items.into_iter();
     let name = text(next(&mut it), "op name")?;
     let want = match name.as_str() {
-        "genesis" | "identity.add" | "set.create" => 5,
+        "genesis" | "identity.add" => 5,
         "identity.role" | "root.rotate" | "set.grant" => 3,
         "recovery.add" | "root.grant" => 2,
         "set.rotate" => 8,
         "version.put" => 9,
-        "version.state" => 6,
+        "set.create" | "version.state" => 6,
         "alias.set" => 4,
         _ => return bad("unknown op"),
     };
@@ -713,9 +713,26 @@ mod tests {
                         Wrap::Password(password.clone()),
                     ],
                 },
+                Op::IdentityAdd {
+                    x25519: [18; 32],
+                    ed25519: [19; 32],
+                    role: Role::Writer,
+                    label: "ci".into(),
+                },
                 Op::IdentityRole {
                     fingerprint: fp(),
                     change: RoleChange::Removed,
+                },
+                Op::RootRotate {
+                    epoch: 2,
+                    root_wraps: vec![Wrap::Recipient(recipient.clone())],
+                },
+                Op::SetCreate {
+                    set_id: [10; 16],
+                    name: "prod".into(),
+                    dek_under_root: vec![11; 82],
+                    dek_commit: [12; 32],
+                    wraps: vec![Wrap::Recipient(recipient.clone())],
                 },
                 Op::RecoveryAdd(password),
                 Op::RootGrant(recipient.clone()),

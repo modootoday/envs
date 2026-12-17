@@ -1,10 +1,23 @@
 //! Text and id rules of catalog-v5 section 2. Public fields that break them are replay
 //! failures; decrypted names that break them are read failures.
 
-/// Sequences and version numbers stay below 2^53.
-pub const MAX_SEQ: u64 = 1 << 53;
+/// Exclusive bound of sequences and version numbers.
+pub const SEQ_LIMIT: u64 = 1 << 53;
 
-/// `YYYY-MM-DDTHH:MM:SS.sssZ`, UTC, a real Gregorian date, seconds 00 to 59.
+/// Exclusive bound of epochs and the Argon2 costs `m`, `t` and `p`.
+pub const U32_LIMIT: u64 = 1 << 32;
+
+#[must_use]
+pub const fn valid_seq(n: u64) -> bool {
+    n < SEQ_LIMIT
+}
+
+#[must_use]
+pub const fn valid_u32(n: u64) -> bool {
+    n < U32_LIMIT
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.sssZ`, UTC, a real Gregorian date from year 0001, seconds 00 to 59.
 #[must_use]
 pub fn valid_time(text: &str) -> bool {
     let b = text.as_bytes();
@@ -37,7 +50,7 @@ pub fn valid_time(text: &str) -> bool {
         2 => 28,
         _ => return false,
     };
-    (1..=days).contains(&day) && hour < 24 && minute < 60 && second < 60
+    year >= 1 && (1..=days).contains(&day) && hour < 24 && minute < 60 && second < 60
 }
 
 /// Version 7 UUID: version nibble 7 and the RFC 9562 variant bits `10`.
@@ -111,6 +124,8 @@ mod tests {
         assert!(!valid_time("2026-12-16T21:00:00.000+"));
         assert!(!valid_time("2026-12-16T21:00:00Z"));
         assert!(!valid_time("2026-12-00T21:00:00.000Z"));
+        assert!(!valid_time("0000-02-29T00:00:00.000Z"));
+        assert!(valid_time("0001-01-01T00:00:00.000Z"));
     }
 
     #[test]
@@ -134,6 +149,8 @@ mod tests {
         assert!(!valid_alias_name(&"a".repeat(64)));
         assert!(valid_set_name("prod.api"));
         assert!(!valid_set_name(".prod"));
+        assert!(valid_seq(SEQ_LIMIT - 1) && !valid_seq(SEQ_LIMIT));
+        assert!(valid_u32(U32_LIMIT - 1) && !valid_u32(U32_LIMIT));
         assert!(valid_sealed_len(306));
         assert!(!valid_sealed_len(50));
         assert!(!valid_sealed_len(307));
