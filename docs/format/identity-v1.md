@@ -255,13 +255,18 @@ and the user is told to remove the entry and add it again from the identity file
 A keychain may be missing: a build without it, a headless machine or CI runner without a D-Bus
 session or Secret Service provider, a locked store whose unlock prompt was dismissed, or a
 platform the implementation does not support. A store that does not answer counts as
-missing: the reference implementation waits 20 seconds for each call (long enough for a prompt
-the user answers promptly) and then reports that the keychain did not answer; the abandoned
-call may finish in the background, and its result is dropped. Then a command given `keychain:<fingerprint>`, or
-asked to add or remove an entry, MUST fail with an error that says the keychain is not
-available and names the other ways to unlock: the identity file itself (with its passphrase
-when sealed), and for a version 4 catalog `ENVS_KEK` or a recovery code. It MUST NOT fall back
-silently to another provider, to a file, or to an empty identity. The reference
+missing. The reference implementation waits 20 seconds for the store to open, which shows no
+prompt, and 120 seconds for each read, write or delete, which may show an unlock or access
+prompt the user must answer; then it reports that the keychain did not answer. The abandoned
+call may still finish in the background and its result is dropped, so a write or delete that
+timed out may still take effect in the store: the error says so, and running add or remove
+again settles it.
+
+Then a command given `keychain:<fingerprint>`, or asked to add or remove an entry, MUST fail
+with an error that says the keychain is not available and names the other ways to unlock: the
+identity file itself (with its passphrase when sealed), and for a version 4 catalog `ENVS_KEK`
+or a recovery code. It MUST NOT fall back silently to another provider, to a file, or to an
+empty identity. The reference
 implementation also reports a macOS keychain that is locked without a way to ask, or whose
 prompt the user cancelled or failed (`errSecInteractionNotAllowed`, `userCanceledErr`,
 `errSecAuthFailed`), as not available.
@@ -287,5 +292,7 @@ D-Bus. A user who needs a passphrase at each use keeps only the sealed file.
 On macOS, writing a new secret into an existing item keeps that item's access list. Someone who
 can act as the user could plant an item under the account whose list lets another application
 read it without a prompt; deleting before writing gives the new entry the default list, which
-names only the writing application. On Windows, `Local` persistence keeps the entry out of a
-roaming profile, so it is not copied to other computers of a domain.
+names only the writing application. The reference implementation writes the new item
+create-only, so an item planted between the delete and the write makes the write fail
+(`errSecDuplicateItem`) instead of being updated in place. On Windows, `Local` persistence
+keeps the entry out of a roaming profile, so it is not copied to other computers of a domain.

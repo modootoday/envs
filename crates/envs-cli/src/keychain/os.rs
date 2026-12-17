@@ -11,8 +11,11 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::{Keychain, KeychainError, SERVICE};
 
-/// Long enough for an unlock or access prompt that the user answers promptly.
-const WAIT: Duration = Duration::from_secs(20);
+/// Opening the store shows no prompt, so a longer silence is a bus that does not answer.
+const OPEN_WAIT: Duration = Duration::from_secs(20);
+/// Reading or writing an entry may show an unlock or access prompt the user must answer.
+const PROMPT_WAIT: Duration = Duration::from_secs(120);
+const SETTLE: &str = "; it may still take effect, so run the command again to settle it";
 
 // macOS OSStatus values for a locked keychain or a declined prompt: errSecInteractionNotAllowed,
 // userCanceledErr and errSecAuthFailed. They mean the store is unusable now, not broken.
@@ -92,6 +95,7 @@ fn entry(account: &str) -> Result<keyring_core::Entry, Error> {
 
 fn bounded_for<T: Send + 'static>(
     wait: Duration,
+    after_timeout: &str,
     work: impl FnOnce() -> Result<T, KeychainError> + Send + 'static,
 ) -> Result<T, KeychainError> {
     // A slot of one lets a late answer be dropped without blocking the abandoned thread.
@@ -105,7 +109,7 @@ fn bounded_for<T: Send + 'static>(
     match receiver.recv_timeout(wait) {
         Ok(result) => result,
         Err(RecvTimeoutError::Timeout) => Err(KeychainError::Unavailable(format!(
-            "the keychain did not answer within {} seconds",
+            "the keychain did not answer within {} seconds{after_timeout}",
             wait.as_secs()
         ))),
         Err(RecvTimeoutError::Disconnected) => Err(KeychainError::Failed(
@@ -114,20 +118,46 @@ fn bounded_for<T: Send + 'static>(
     }
 }
 
-fn bounded<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, KeychainError> + Send + 'static,
-) -> Result<T, KeychainError> {
-    bounded_for(WAIT, work)
+#[cfg(not(target_os = "macos"))]
+fn write(account: &str, secret: &[u8]) -> Result<(), KeychainError> {
+    let entry = entry(account).map_err(|e| failure(e, account))?;
+    entry.set_secret(secret).map_err(|e| failure(e, account))
+}
+
+// The store's set updates an existing item in place and keeps its access list, so an item
+// planted between delete and write would survive; adding fails on any existing item instead.
+// Same keychain (the user's default), service and account as the store reads and deletes.
+#[cfg(target_os = "macos")]
+fn write(account: &str, secret: &[u8]) -> Result<(), KeychainError> {
+    use security_framework::os::macos::keychain::{SecKeychain, SecPreferencesDomain};
+    const DUPLICATE: i32 = -25299;
+    const NO_ACCESS: [i32; 6] = [-61, -25244, -25291, -25292, -25294, -25295];
+    let mac = |e: security_framework::base::Error| {
+        let code = e.code();
+        if code == DUPLICATE {
+            KeychainError::Failed(format!(
+                "an entry appeared under {account} during the write; run the command again"
+            ))
+        } else if declined(code) || NO_ACCESS.contains(&code) {
+            KeychainError::Unavailable(e.to_string())
+        } else {
+            KeychainError::Failed(e.to_string())
+        }
+    };
+    SecKeychain::default_for_domain(SecPreferencesDomain::User)
+        .map_err(mac)?
+        .add_generic_password(SERVICE, account, secret)
+        .map_err(mac)
 }
 
 impl Keychain for OsKeychain {
     fn check(&self) -> Result<(), KeychainError> {
-        bounded(status)
+        bounded_for(OPEN_WAIT, "", status)
     }
 
     fn get(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeychainError> {
         let account = account.to_owned();
-        bounded(move || {
+        bounded_for(PROMPT_WAIT, "", move || {
             let entry = entry(&account).map_err(|e| failure(e, &account))?;
             match entry.get_secret() {
                 Ok(secret) => Ok(Some(Zeroizing::new(secret))),
@@ -140,15 +170,12 @@ impl Keychain for OsKeychain {
     fn set(&self, account: &str, secret: &[u8]) -> Result<(), KeychainError> {
         let account = account.to_owned();
         let secret = Zeroizing::new(secret.to_vec());
-        bounded(move || {
-            let entry = entry(&account).map_err(|e| failure(e, &account))?;
-            entry.set_secret(&secret).map_err(|e| failure(e, &account))
-        })
+        bounded_for(PROMPT_WAIT, SETTLE, move || write(&account, &secret))
     }
 
     fn delete(&self, account: &str) -> Result<bool, KeychainError> {
         let account = account.to_owned();
-        bounded(move || {
+        bounded_for(PROMPT_WAIT, SETTLE, move || {
             let entry = entry(&account).map_err(|e| failure(e, &account))?;
             match entry.delete_credential() {
                 Ok(()) => Ok(true),
@@ -163,7 +190,10 @@ impl Keychain for OsKeychain {
 mod tests {
     use std::time::Duration;
 
-    use super::{DECLINED, Error, KeychainError, bounded_for, declined, failure};
+    use super::{
+        DECLINED, Error, KeychainError, OPEN_WAIT, PROMPT_WAIT, SETTLE, bounded_for, declined,
+        failure,
+    };
 
     fn platform(text: &str) -> Box<dyn std::error::Error + Send + Sync> {
         Box::new(std::io::Error::other(text.to_owned()))
@@ -214,14 +244,16 @@ mod tests {
 
     #[test]
     fn a_store_that_never_answers_is_unavailable_after_the_wait() {
-        let got = bounded_for(Duration::from_millis(50), || {
+        let got = bounded_for(Duration::from_millis(50), SETTLE, || {
             std::thread::sleep(Duration::from_secs(2));
             Ok(())
         });
         let Err(KeychainError::Unavailable(why)) = got else {
             panic!("expected Unavailable");
         };
-        assert!(why.contains("did not answer"));
-        assert_eq!(bounded_for(Duration::from_secs(5), || Ok(7)).ok(), Some(7));
+        assert!(why.contains("did not answer") && why.contains("run the command again"));
+        let quick = bounded_for(Duration::from_secs(5), "", || Ok(7));
+        assert_eq!(quick.ok(), Some(7));
+        assert_eq!((OPEN_WAIT.as_secs(), PROMPT_WAIT.as_secs()), (20, 120));
     }
 }

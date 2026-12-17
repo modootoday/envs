@@ -90,8 +90,10 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   Without a usable keychain (a headless machine or CI without a Secret Service session, a
   locked store, or a build without it) these commands fail and name the identity file,
   `ENVS_KEK` and recovery codes instead; nothing falls back silently. A store that does not
-  answer within 20 seconds, and a locked or cancelled macOS keychain, count as unavailable.
-- The keychain uses `keyring` 4.2.0 and `keyring-core` 1.1.0 (`v1`: Keychain Services, the Windows Credential Manager,
-  and the pure-Rust zbus Secret Service client on Linux; no tokio, no libdbus) behind the
-  `envs-cli` feature `os-keychain`, on by default for the binary only; `envs-core`,
-  `envs-crypto`, `envs-store` and `envs-wasm` do not depend on it.
+  answer (20 seconds to open it, 120 seconds for a call that may prompt), and a locked or
+  cancelled macOS keychain, count as unavailable. On macOS the entry is written create-only,
+  so an item planted between the delete and the write is refused rather than updated.
+- The keychain uses `keyring` 4.2.0 and `keyring-core` 1.1.0 (`v1`: Keychain Services, the
+  Windows Credential Manager, and the pure-Rust zbus Secret Service client on Linux; no tokio,
+  no libdbus) behind the `envs-cli` feature `os-keychain`, on by default for the binary only;
+  `envs-core`, `envs-crypto`, `envs-store` and `envs-wasm` do not depend on it.
