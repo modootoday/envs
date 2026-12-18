@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Clients of the pinned reference readers that setup builds or pulls."""
 
-import concurrent.futures
 import json
 import os
 import shutil
@@ -9,7 +8,7 @@ import subprocess
 import sys
 
 import judge
-from common import BIN, PINS, REF, WORK, chunks, hx, node_cmd, run_lines, unhx, user
+from common import BIN, PINS, REF, WORK, hx, node_cmd, run_lines, unhx, user
 
 # Dialect read modes of the Go harness.
 GO_DIALECTS = {"compose": "compose", "compose-raw": "compose-raw", "direnv-dotenv": "direnv-dotenv"}
@@ -62,26 +61,39 @@ def node(requests, retry_timeouts=False):
         return json.dumps(r)
 
     lines = [enc(r) for r in requests]
-    res = []
-    for part in chunks(lines, 2000):
-        res += [json.loads(l) for l in run_lines(node_cmd(), part, "node reference")]
+    res = _node_batch(lines)
     if retry_timeouts:
-        # A loaded runner can push a finite run past the short timeout: give those cases 1.5 s
-        # each, one process per case with a small heap, so a run that grows without end stops.
+        # A loaded runner can push a finite run past the short vm timeout: give those cases
+        # 1.5 s each in a second batch.
         again = [i for i, r in enumerate(res) if r.get("error") == "timeout"]
+        for i, r in zip(again, _node_batch([json.dumps(dict(json.loads(lines[i]), timeout=1500)) for i in again])):
+            res[i] = r
+    return res
 
-        def one(i):
-            line = json.dumps(dict(json.loads(lines[i]), timeout=1500))
-            try:
-                p = subprocess.run(node_cmd(384), input=line + "\n", capture_output=True, text=True, timeout=30)
-                text = p.stdout.strip()
-                return json.loads(text) if text else {"ok": False, "error": "timeout"}
-            except subprocess.TimeoutExpired:
-                return {"ok": False, "error": "timeout"}
 
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            for i, r in zip(again, pool.map(one, again)):
-                res[i] = r
+def _node_batch(lines):
+    """Runs requests through one node process at a time. dotenv-expand can grow a string
+    past the heap cap before the vm timeout fires (a $& replacement doubles the value each
+    pass); node then dies, so the case it was on is recorded as not finishing (error oom)
+    and the batch resumes after it."""
+    res = []
+    pending = list(lines)
+    while pending:
+        part = pending[:2000]
+        p = subprocess.run(node_cmd(), input="".join(l + "\n" for l in part), capture_output=True, text=True,
+                           encoding="utf-8", errors="surrogateescape", timeout=7200)
+        out = [json.loads(l) for l in p.stdout.split("\n") if l.strip()]
+        if p.returncode == 0 and len(out) == len(part):
+            res += out
+            pending = pending[len(part):]
+            continue
+        if len(out) >= len(part):
+            sys.exit("node reference: exit %d with every reply\n%s" % (p.returncode, p.stderr[-2000:]))
+        if "heap out of memory" not in p.stderr and p.returncode not in (134, 137, 139):
+            sys.exit("node reference: exit %d, %d replies for %d requests\n%s" % (
+                p.returncode, len(out), len(part), p.stderr[-2000:]))
+        res += out + [{"ok": False, "error": "oom"}]
+        pending = pending[len(out) + 1:]
     return res
 
 

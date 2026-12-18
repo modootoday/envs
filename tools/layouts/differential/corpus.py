@@ -49,7 +49,9 @@ def check_file_dialect(dialect):
     failures = []
     for (name, _, expected), (status, got) in zip(cases, results):
         if "error" in expected:
-            if status != "err":
+            # unconfirmed is a refusal where envs cannot confirm the reading
+            # (docs/layouts): the reference may read the file either way.
+            if status != "err" and expected["error"][1] != "unconfirmed":
                 failures.append("%s: envs refuses (%s), reference reads %r" % (name, expected["error"], got))
         elif status != "ok":
             failures.append("%s: reference fails: %s" % (name, got))
@@ -78,7 +80,7 @@ def check_envrc():
             if ref is None:
                 failures.append("%s: %s timed out" % (name, label))
             elif "error" in expected:
-                if ref["status"] == 0:
+                if ref["status"] == 0 and expected["error"][1] != "unconfirmed":
                     failures.append("%s: envs refuses (%s), %s exits 0" % (name, expected["error"], label))
             else:
                 failures += ["%s: %s: %s" % (name, label, p) for p in judge.envrc_problems(expected, ref)]

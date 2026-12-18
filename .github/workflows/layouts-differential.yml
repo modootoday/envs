@@ -31,6 +31,7 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
   PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
 
 jobs:
   corpus:
