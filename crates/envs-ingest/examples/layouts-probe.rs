@@ -58,12 +58,11 @@ fn handle(line: &str) -> Result<String, String> {
             id,
             windows,
         ] => {
-            let host = HostContext {
-                local_workspace_folder: optional(local)?,
-                container_workspace_folder: optional(container)?,
-                devcontainer_id: optional(id)?,
-                windows: *windows == "1",
-            };
+            let mut host = HostContext::default();
+            host.local_workspace_folder = optional(local)?;
+            host.container_workspace_folder = optional(container)?;
+            host.devcontainer_id = optional(id)?;
+            host.windows = *windows == "1";
             let stage = Expansion::from_name(stage).ok_or_else(|| format!("stage {stage}"))?;
             expand(stage, dialect_named(dialect)?, inputs, env, &host)
         }
