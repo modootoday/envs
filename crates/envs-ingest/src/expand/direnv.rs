@@ -211,7 +211,7 @@ mod tests {
     fn expand(s: &str) -> String {
         let mut out = Zeroizing::new(String::new());
         os_expand(s, &mut |n: &str| Zeroizing::new(format!("<{n}>")), &mut out);
-        out.to_string()
+        out.as_str().to_owned()
     }
 
     #[test]
