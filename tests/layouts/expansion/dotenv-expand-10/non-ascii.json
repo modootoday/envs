@@ -1,0 +1,9 @@
+{
+ "stage": "dotenv-expand-10",
+ "dialect": "dotenv16",
+ "inputs": ["A=値\nB=${A}€\nC=é$A𝄞\n"],
+ "env": {},
+ "units": [[["A", "値"], ["B", "値€"], ["C", "é値𝄞"]]],
+ "findings": [],
+ "verified": "dotenv-expand@10.0.0"
+}

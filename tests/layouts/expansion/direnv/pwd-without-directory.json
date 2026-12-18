@@ -1,0 +1,9 @@
+{
+ "stage": "direnv",
+ "dialect": "direnv-dotenv",
+ "inputs": ["A=$PWD/bin\n"],
+ "env": {"PWD": "/caller"},
+ "units": [[["A", "/caller/bin"]]],
+ "findings": [[0, 0, 1, "unresolved-variable"]],
+ "derived": "direnv v2.38.2 internal/cmd/cmd_dotenv.go: PWD is set to the directory of the file before dotenv.Parse; with no directory envs reads the caller PWD and reports it"
+}

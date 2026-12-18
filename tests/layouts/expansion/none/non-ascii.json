@@ -1,0 +1,9 @@
+{
+ "stage": "none",
+ "dialect": "dotenv16",
+ "inputs": ["A=値€𝄞\n"],
+ "env": {},
+ "units": [[["A", "値€𝄞"]]],
+ "findings": [],
+ "derived": "no expansion: values as the dialect read them"
+}

@@ -1,0 +1,9 @@
+{
+ "stage": "none",
+ "dialect": "dotenv16",
+ "inputs": ["A=encrypted:BASE64DATA\n"],
+ "env": {},
+ "units": [[["A", "encrypted:BASE64DATA"]]],
+ "findings": [],
+ "derived": "no expansion: values as the dialect read them"
+}

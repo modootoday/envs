@@ -1,0 +1,9 @@
+{
+ "stage": "none",
+ "dialect": "compose",
+ "inputs": ["B=${A:?m}\n"],
+ "env": {},
+ "units": [[["B", "${A:?m}"]]],
+ "findings": [],
+ "derived": "no expansion: values as the dialect read them"
+}

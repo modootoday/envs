@@ -123,3 +123,18 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   it; adding a key returns the new `EditError::Unsupported`. New finding codes:
   `not-readable`, `special-variable`, `invalid-json`, `invalid-value`, `altered-by-tool`. The conformance cases are checked against direnv's stdlib
   under bash 5.1, 5.2 and 5.3, and against jsonc-parser under Node.js.
+- `envs-ingest` expansion stages (`Expansion`, `docs/layouts/expansion.md`): `none`,
+  `dotenv-expand-10` (10.0.0, as Next.js bundles it), `dotenv-expand-13` (13.0.0; 12.0.2 and
+  12.0.3 ship the same code, so `dotenv-expand-12` names it), `compose` (compose-go v2.18.0),
+  `direnv` (v2.38.2) and `devcontainer` (CLI v0.93.0). A stage resolves references over an
+  ordered list of parsed documents with an environment the caller supplies; the library never
+  reads its own process environment, and systemd `EnvironmentFile=` does not expand. Command
+  substitution is never run and `encrypted:` values are never decrypted: both stay literal
+  and are reported. Every unresolved or refused point is a finding by unit, entry, line and
+  code, never by text. A compose required variable that is missing, a reference cycle that
+  never stops, and work past a bound linear in the input, shared by all units of a call, are
+  refused. `HostContext` gives the host folders, the container id and, for direnv, the
+  directory each file is read from (`PWD`). New finding codes:
+  `unset-variable`, `required-variable`, `command-substitution`, `encrypted-value`,
+  `container-variable`, `unresolved-variable`, `cyclic-reference`, `expansion-limit`,
+  `reserved-name`. The conformance cases are checked against each reference at its pin.

@@ -1,4 +1,5 @@
-//! Findings: what a dialect skipped or refused, by line and code, never by text.
+//! Findings: what a dialect or an expansion stage skipped or refused, by line and code,
+//! never by text.
 
 /// Why a line was reported, or why an input was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -30,6 +31,7 @@ pub enum FindingCode {
     /// Compose raw format: a line of 64 KiB or more, which fails the whole file.
     LineTooLong,
     /// Compose: a `$` that does not start a valid template, which fails the whole file.
+    /// devcontainer: `${localEnv}` or `${containerEnv}` with no name, which the CLI fails on.
     InvalidTemplate,
     /// systemd: a file more than 64 KiB past 64 MiB minus one byte, which fails to load.
     FileTooLarge,
@@ -51,6 +53,28 @@ pub enum FindingCode {
     /// devcontainer: a containerEnv value with a control character, which the Dev Containers
     /// CLI does not hand to the container unchanged; the value is still read as written.
     AlteredByTool,
+    /// Expansion: a reference to a variable that is not set, which became empty text.
+    UnsetVariable,
+    /// Compose expansion: `?` or `:?` on a variable that is missing, which fails the file.
+    RequiredVariable,
+    /// Expansion: command substitution or a backtick, kept as literal text; envs never runs it.
+    CommandSubstitution,
+    /// Expansion: an `encrypted:` value, kept as literal text; envs never decrypts it.
+    EncryptedValue,
+    /// devcontainer expansion: `${containerEnv:...}`, which only the container can resolve;
+    /// envs keeps it as literal text.
+    ContainerVariable,
+    /// devcontainer expansion: a variable the CLI does not know, or one the caller gave envs
+    /// no value for; it stays as literal text.
+    UnresolvedVariable,
+    /// dotenv-expand 13: a reference that leads back to a text already seen, which the
+    /// reference replaces with its default.
+    CyclicReference,
+    /// Expansion: the reference would not stop, or would take more steps than envs follows.
+    ExpansionLimit,
+    /// dotenv-expand: a key or a reference named after a member every JavaScript object
+    /// inherits, such as constructor, which the reference mishandles.
+    ReservedName,
 }
 
 impl FindingCode {
@@ -79,6 +103,15 @@ impl FindingCode {
             Self::InvalidJson => "invalid-json",
             Self::InvalidValue => "invalid-value",
             Self::AlteredByTool => "altered-by-tool",
+            Self::UnsetVariable => "unset-variable",
+            Self::RequiredVariable => "required-variable",
+            Self::CommandSubstitution => "command-substitution",
+            Self::EncryptedValue => "encrypted-value",
+            Self::ContainerVariable => "container-variable",
+            Self::UnresolvedVariable => "unresolved-variable",
+            Self::CyclicReference => "cyclic-reference",
+            Self::ExpansionLimit => "expansion-limit",
+            Self::ReservedName => "reserved-name",
         }
     }
 }

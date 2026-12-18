@@ -1,0 +1,8 @@
+{
+ "stage": "dotenv-expand-13",
+ "dialect": "dotenv16",
+ "inputs": ["constructor=1\n"],
+ "env": {},
+ "error": [0, 0, 1, "reserved-name"],
+ "verified": "dotenv-expand@13.0.0 dotenv-expand@12.0.2"
+}

@@ -1,0 +1,9 @@
+{
+ "stage": "devcontainer",
+ "dialect": "devcontainer-json",
+ "inputs": ["{\"remoteEnv\": {\"P\": \"${containerEnv}\"}}"],
+ "env": {},
+ "host": {"localWorkspaceFolder": "/work/app", "containerWorkspaceFolder": "/workspaces/app", "devcontainerId": "0lmrsub9s2fk6f6ccnghbpj90et0ggel5j0q1i5n01q9t7fiimj8"},
+ "error": [0, 0, 1, "invalid-template"],
+ "verified": "devcontainers-cli@v0.93.0"
+}

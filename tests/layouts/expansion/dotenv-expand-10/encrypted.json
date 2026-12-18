@@ -1,0 +1,9 @@
+{
+ "stage": "dotenv-expand-10",
+ "dialect": "dotenv16",
+ "inputs": ["A=encrypted:BASE64DATA\nB=$A\n"],
+ "env": {},
+ "units": [[["A", "encrypted:BASE64DATA"], ["B", "encrypted:BASE64DATA"]]],
+ "findings": [[0, 0, 1, "encrypted-value"]],
+ "verified": "dotenv-expand@10.0.0"
+}

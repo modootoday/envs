@@ -1,0 +1,8 @@
+{
+ "stage": "dotenv-expand-13",
+ "dialect": "dotenv16",
+ "inputs": ["A=${toString}\n"],
+ "env": {},
+ "error": [0, 0, 1, "reserved-name"],
+ "reference": "dotenv-expand@13.0.0 dotenv-expand@12.0.2: reference reads other values; envs refuses"
+}

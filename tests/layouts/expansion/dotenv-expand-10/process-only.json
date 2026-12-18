@@ -1,0 +1,9 @@
+{
+ "stage": "dotenv-expand-10",
+ "dialect": "dotenv16",
+ "inputs": ["B=${P}/x\n"],
+ "env": {"P": "/p"},
+ "units": [[["B", "/p/x"]]],
+ "findings": [],
+ "verified": "dotenv-expand@10.0.0"
+}

@@ -1,0 +1,8 @@
+{
+ "stage": "compose",
+ "dialect": "compose",
+ "inputs": ["A=1\n", "B=${C:?no}\n"],
+ "env": {},
+ "error": [1, 0, 1, "required-variable"],
+ "verified": "compose-go@v2.18.0"
+}

@@ -1,0 +1,9 @@
+{
+ "stage": "dotenv-expand-10",
+ "dialect": "dotenv16",
+ "inputs": ["B=${A:-x\\y}\n"],
+ "env": {},
+ "units": [[["B", "x\\y}"]]],
+ "findings": [],
+ "verified": "dotenv-expand@10.0.0"
+}
