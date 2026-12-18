@@ -1,0 +1,41 @@
+{
+ "profile": "dotenv-flow",
+ "case": "F4",
+ "title": ".env.defaults ranks below .env",
+ "derived": "source-reading",
+ "reference": "dotenv-flow 4.1.0 lib/dotenv-flow.js",
+ "files": {
+  ".env.defaults": "A=0\n"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "0",
+    ".env.defaults"
+   ]
+  }
+ },
+ "detect": [
+  "dotenv-flow"
+ ],
+ "runs": [
+  {},
+  {
+   "files": {
+    ".env.defaults": "A=0\n",
+    ".env": "A=1\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "1",
+      ".env"
+     ]
+    }
+   },
+   "detect": [
+    "dotenv-flow"
+   ]
+  }
+ ]
+}

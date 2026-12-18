@@ -1,0 +1,39 @@
+{
+ "profile": "compose",
+ "case": "C9",
+ "title": "service: interpolation reads the project values before environment",
+ "derived": "source-reading",
+ "reference": "docker compose 5.8.1, compose-go 2.17.0 cli/options.go and dotenv",
+ "files": {
+  ".env": "Y=p\n",
+  "a": "X=${Y}\n"
+ },
+ "lists": {
+  "env_file": [
+   "a"
+  ]
+ },
+ "overlays": {
+  "environment": {
+   "Y": "s"
+  }
+ },
+ "expect": {
+  "project": {
+   "Y": [
+    "p",
+    ".env"
+   ]
+  },
+  "service": {
+   "X": [
+    "p",
+    "a"
+   ],
+   "Y": [
+    "s",
+    "overlay:environment"
+   ]
+  }
+ }
+}

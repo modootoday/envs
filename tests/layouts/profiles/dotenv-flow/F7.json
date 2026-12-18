@@ -1,0 +1,35 @@
+{
+ "profile": "dotenv-flow",
+ "case": "F7",
+ "title": "an explicit file list is read in order with no test filtering",
+ "derived": "source-reading",
+ "reference": "dotenv-flow 4.1.0 lib/dotenv-flow.js",
+ "files": {
+  "x": "A=1\n",
+  "y": "A=2\n",
+  ".env.local": "A=9\n"
+ },
+ "env": {
+  "NODE_ENV": "test"
+ },
+ "lists": {
+  "files": [
+   "x",
+   "y"
+  ]
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "2",
+    "y"
+   ]
+  }
+ },
+ "plan": {
+  "env": [
+   "x",
+   "y"
+  ]
+ }
+}

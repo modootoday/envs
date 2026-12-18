@@ -1,0 +1,19 @@
+{
+ "profile": "wrangler",
+ "case": "W6",
+ "title": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false skips .env",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".env": "A=1\n"
+ },
+ "env": {
+  "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV": "false"
+ },
+ "expect": {
+  "worker-vars": {}
+ },
+ "plan": {
+  "worker-vars": []
+ }
+}

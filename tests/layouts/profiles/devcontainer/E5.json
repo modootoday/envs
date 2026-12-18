@@ -1,0 +1,28 @@
+{
+ "profile": "devcontainer",
+ "case": "E5",
+ "title": "devcontainer.json wins over image and feature metadata",
+ "derived": "source-reading",
+ "reference": "@devcontainers/cli 0.91.0 variableSubstitution.ts, containers.dev spec",
+ "files": {
+  ".devcontainer/devcontainer.json": "{\"containerEnv\": {\"A\": \"j\"}}\n"
+ },
+ "overlays": {
+  "metadata": {
+   "A": "f",
+   "F": "1"
+  }
+ },
+ "expect": {
+  "container": {
+   "A": [
+    "j",
+    ".devcontainer/devcontainer.json"
+   ],
+   "F": [
+    "1",
+    "overlay:metadata"
+   ]
+  }
+ }
+}

@@ -1,0 +1,30 @@
+{
+ "profile": "vite",
+ "case": "V7",
+ "title": "the prefix tags keys, it does not filter them",
+ "derived": "source-reading",
+ "reference": "vite 8.4.1 packages/vite/src/node/env.ts",
+ "files": {
+  ".env": "SECRET=1\nVITE_PUB=2\n"
+ },
+ "expect": {
+  "env": {
+   "SECRET": [
+    "1",
+    ".env"
+   ],
+   "VITE_PUB": [
+    "2",
+    ".env"
+   ]
+  }
+ },
+ "exposed": {
+  "env": [
+   "VITE_PUB"
+  ]
+ },
+ "no_findings": [
+  "client-exposure"
+ ]
+}

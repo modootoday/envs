@@ -1,0 +1,23 @@
+{
+ "profile": "nextjs",
+ "case": "N8",
+ "title": "a reference reads the winning value of a shadowed key",
+ "derived": "source-reading",
+ "reference": "@next/env 16.5.0 index.ts",
+ "files": {
+  ".env.local": "A=1\n",
+  ".env": "A=2\nD=${A}\n"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "1",
+    ".env.local"
+   ],
+   "D": [
+    "1",
+    ".env"
+   ]
+  }
+ }
+}

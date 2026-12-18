@@ -1,0 +1,25 @@
+{
+ "profile": "systemd",
+ "case": "Y2",
+ "title": "of two EnvironmentFile lines the later wins",
+ "derived": "source-reading",
+ "reference": "systemd 262.2 src/core/execute.c, man/systemd.exec.xml",
+ "files": {
+  "/a": "A=a\n",
+  "/b": "A=b\n"
+ },
+ "lists": {
+  "environment_file": [
+   "/a",
+   "/b"
+  ]
+ },
+ "expect": {
+  "service": {
+   "A": [
+    "b",
+    "/b"
+   ]
+  }
+ }
+}

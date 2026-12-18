@@ -1,0 +1,27 @@
+{
+ "profile": "dotenv",
+ "case": "D6",
+ "title": "a missing path is reported and the other path still loads",
+ "derived": "source-reading",
+ "reference": "dotenv 18.0.10 lib/main.js",
+ "files": {
+  "b": "A=2\n"
+ },
+ "lists": {
+  "path": [
+   "missing",
+   "b"
+  ]
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "2",
+    "b"
+   ]
+  }
+ },
+ "findings": [
+  "missing-file missing"
+ ]
+}

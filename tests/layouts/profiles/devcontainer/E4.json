@@ -1,0 +1,21 @@
+{
+ "profile": "devcontainer",
+ "case": "E4",
+ "title": "a containerEnv reference stays as written, with a finding",
+ "derived": "source-reading",
+ "reference": "@devcontainers/cli 0.91.0 variableSubstitution.ts, containers.dev spec",
+ "files": {
+  ".devcontainer/devcontainer.json": "{\"remoteEnv\": {\"P\": \"${containerEnv:P}:/x\"}}\n"
+ },
+ "expect": {
+  "remote": {
+   "P": [
+    "${containerEnv:P}:/x",
+    ".devcontainer/devcontainer.json"
+   ]
+  }
+ },
+ "findings": [
+  "container-variable .devcontainer/devcontainer.json"
+ ]
+}

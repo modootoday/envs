@@ -1,0 +1,21 @@
+{
+ "profile": "example",
+ "case": "X5",
+ "title": "a duplicate key is one declaration and a finding",
+ "derived": "source-reading",
+ "reference": "dotenv-safe 9.1.0 index.js with dotenv 18.0.10 parse",
+ "files": {
+  ".env.example": "A=\nA=\n"
+ },
+ "expect": {
+  "declarations": {
+   "A": [
+    "",
+    ".env.example"
+   ]
+  }
+ },
+ "findings": [
+  "duplicate-key .env.example"
+ ]
+}

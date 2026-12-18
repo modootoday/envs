@@ -1,0 +1,32 @@
+{
+ "profile": "compose",
+ "case": "C5",
+ "title": "a .env in the working directory is read after the project one",
+ "derived": "source-reading",
+ "reference": "docker compose 5.8.1, compose-go 2.17.0 cli/options.go and dotenv",
+ "files": {
+  "app/.env": "X=d\n",
+  ".env": "X=c\n"
+ },
+ "values": {
+  "workdir": "app",
+  "cwd": ""
+ },
+ "expect": {
+  "project": {
+   "X": [
+    "c",
+    ".env"
+   ]
+  }
+ },
+ "plan": {
+  "project": [
+   "app/.env",
+   ".env"
+  ]
+ },
+ "findings": [
+  "unconfirmed .env"
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "profile": "compose",
+ "case": "C3",
+ "title": "project: a missing --env-file fails, a missing .env does not",
+ "derived": "source-reading",
+ "reference": "docker compose 5.8.1, compose-go 2.17.0 cli/options.go and dotenv",
+ "files": {},
+ "lists": {
+  "env_files": [
+   "missing"
+  ]
+ },
+ "refused": {
+  "project": "missing-file"
+ },
+ "expect": {
+  "project": {}
+ },
+ "findings": [
+  "missing-file missing"
+ ],
+ "runs": [
+  {},
+  {
+   "lists": {},
+   "refused": {},
+   "findings": [],
+   "no_findings": [
+    "missing-file"
+   ]
+  }
+ ]
+}

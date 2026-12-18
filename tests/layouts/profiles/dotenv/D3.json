@@ -1,0 +1,28 @@
+{
+ "profile": "dotenv",
+ "case": "D3",
+ "title": "two paths with override: the last definition wins",
+ "derived": "source-reading",
+ "reference": "dotenv 18.0.10 lib/main.js",
+ "files": {
+  "a": "A=1\n",
+  "b": "A=2\n"
+ },
+ "lists": {
+  "path": [
+   "a",
+   "b"
+  ]
+ },
+ "values": {
+  "override": "true"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "2",
+    "b"
+   ]
+  }
+ }
+}

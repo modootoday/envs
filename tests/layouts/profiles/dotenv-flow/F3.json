@@ -1,0 +1,40 @@
+{
+ "profile": "dotenv-flow",
+ "case": "F3",
+ "title": "the NODE_ENV files rank above .env.local",
+ "derived": "source-reading",
+ "reference": "dotenv-flow 4.1.0 lib/dotenv-flow.js",
+ "files": {
+  ".env.local": "A=2\n",
+  ".env.production": "A=3\n"
+ },
+ "env": {
+  "NODE_ENV": "production"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "3",
+    ".env.production"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "files": {
+    ".env.local": "A=2\n",
+    ".env.production": "A=3\n",
+    ".env.production.local": "A=4\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "4",
+      ".env.production.local"
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,58 @@
+{
+ "profile": "compose",
+ "case": "C6",
+ "title": "service: later env_file wins, environment wins over files",
+ "derived": "source-reading",
+ "reference": "docker compose 5.8.1, compose-go 2.17.0 cli/options.go and dotenv",
+ "files": {
+  "a": "X=1\n",
+  "b": "X=2\n"
+ },
+ "lists": {
+  "env_file": [
+   "a",
+   "b"
+  ]
+ },
+ "expect": {
+  "service": {
+   "X": [
+    "2",
+    "b"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "overlays": {
+    "environment": {
+     "X": "3"
+    }
+   },
+   "expect": {
+    "service": {
+     "X": [
+      "3",
+      "overlay:environment"
+     ]
+    }
+   }
+  },
+  {
+   "overlays": {
+    "environment": {
+     "X": ""
+    }
+   },
+   "expect": {
+    "service": {
+     "X": [
+      "",
+      "overlay:environment"
+     ]
+    }
+   }
+  }
+ ]
+}

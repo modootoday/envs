@@ -1,0 +1,31 @@
+{
+ "profile": "systemd",
+ "case": "Y5",
+ "title": "an empty assignment resets the list",
+ "derived": "source-reading",
+ "reference": "systemd 262.2 src/core/execute.c, man/systemd.exec.xml",
+ "files": {
+  "/a": "A=1\nB=1\n",
+  "/b": "A=2\n"
+ },
+ "lists": {
+  "environment_file": [
+   "/a",
+   "",
+   "/b"
+  ]
+ },
+ "expect": {
+  "service": {
+   "A": [
+    "2",
+    "/b"
+   ]
+  }
+ },
+ "plan": {
+  "service": [
+   "/b"
+  ]
+ }
+}

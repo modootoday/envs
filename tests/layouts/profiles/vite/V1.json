@@ -1,0 +1,82 @@
+{
+ "profile": "vite",
+ "case": "V1",
+ "title": "mode files and local files, highest first",
+ "derived": "source-reading",
+ "reference": "vite 8.4.1 packages/vite/src/node/env.ts",
+ "files": {
+  ".env": "A=1\n",
+  ".env.local": "A=2\n",
+  ".env.development": "A=3\n",
+  ".env.development.local": "A=4\n",
+  "vite.config.ts": "export default {}\n"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "4",
+    ".env.development.local"
+   ]
+  }
+ },
+ "findings": [
+  "assumed-default env_prefix"
+ ],
+ "runs": [
+  {
+   "plan": {
+    "env": [
+     ".env",
+     ".env.local",
+     ".env.development",
+     ".env.development.local"
+    ]
+   },
+   "detect": [
+    "vite"
+   ]
+  },
+  {
+   "files": {
+    ".env": "A=1\n",
+    ".env.local": "A=2\n",
+    ".env.development": "A=3\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "3",
+      ".env.development"
+     ]
+    }
+   }
+  },
+  {
+   "files": {
+    ".env": "A=1\n",
+    ".env.local": "A=2\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "2",
+      ".env.local"
+     ]
+    }
+   }
+  },
+  {
+   "files": {
+    ".env": "A=1\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "1",
+      ".env"
+     ]
+    }
+   }
+  }
+ ]
+}

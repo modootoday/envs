@@ -1,0 +1,19 @@
+{
+ "profile": "compose",
+ "case": "C4",
+ "title": "COMPOSE_DISABLE_ENV_FILE skips the implicit .env",
+ "derived": "source-reading",
+ "reference": "docker compose 5.8.1, compose-go 2.17.0 cli/options.go and dotenv",
+ "files": {
+  ".env": "X=1\n"
+ },
+ "env": {
+  "COMPOSE_DISABLE_ENV_FILE": "true"
+ },
+ "expect": {
+  "project": {}
+ },
+ "plan": {
+  "project": []
+ }
+}

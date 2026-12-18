@@ -1,0 +1,25 @@
+{
+ "profile": "example",
+ "case": "X1",
+ "title": "keys are declared, values are never kept",
+ "derived": "source-reading",
+ "reference": "dotenv-safe 9.1.0 index.js with dotenv 18.0.10 parse",
+ "files": {
+  ".env.example": "A=\nB=val\n"
+ },
+ "expect": {
+  "declarations": {
+   "A": [
+    "",
+    ".env.example"
+   ],
+   "B": [
+    "",
+    ".env.example"
+   ]
+  }
+ },
+ "detect": [
+  "example"
+ ]
+}

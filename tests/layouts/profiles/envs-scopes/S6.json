@@ -1,0 +1,18 @@
+{
+ "profile": "envs-scopes",
+ "case": "S6",
+ "title": "a file with any parse finding refuses the whole read",
+ "derived": "source-reading",
+ "reference": "@modootoday/envs-config 0.13.3 envFileList, envs 0.6.0 config()",
+ "files": {
+  "envs.domains.toml": "[domains.api]\nprefixes = [\"API_\"]\n\n[domains.web]\nprefixes = [\"WEB_\"]\n",
+  ".env.d/api": "A=1\nnot a line\n",
+  ".env.d/web": "B=1\n"
+ },
+ "refused": {
+  "env": "file-refused"
+ },
+ "expect": {
+  "env": {}
+ }
+}

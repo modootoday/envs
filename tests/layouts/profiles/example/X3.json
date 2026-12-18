@@ -1,0 +1,18 @@
+{
+ "profile": "example",
+ "case": "X3",
+ "title": "an export prefix still declares",
+ "derived": "source-reading",
+ "reference": "dotenv-safe 9.1.0 index.js with dotenv 18.0.10 parse",
+ "files": {
+  ".env.example": "export D=1\n"
+ },
+ "expect": {
+  "declarations": {
+   "D": [
+    "",
+    ".env.example"
+   ]
+  }
+ }
+}

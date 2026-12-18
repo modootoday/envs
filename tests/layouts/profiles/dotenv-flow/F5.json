@@ -1,0 +1,22 @@
+{
+ "profile": "dotenv-flow",
+ "case": "F5",
+ "title": "a process value wins over every file, even when empty",
+ "derived": "source-reading",
+ "reference": "dotenv-flow 4.1.0 lib/dotenv-flow.js",
+ "files": {
+  ".env": "A=1\n",
+  ".env.local": "A=2\n"
+ },
+ "env": {
+  "A": ""
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "",
+    "process"
+   ]
+  }
+ }
+}

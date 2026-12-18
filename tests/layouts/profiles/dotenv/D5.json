@@ -1,0 +1,22 @@
+{
+ "profile": "dotenv",
+ "case": "D5",
+ "title": "override puts the file above the process value",
+ "derived": "source-reading",
+ "reference": "dotenv 18.0.10 lib/main.js",
+ "files": {
+  ".env": "A=1\n"
+ },
+ "env": {
+  "A": "0",
+  "DOTENV_CONFIG_OVERRIDE": "true"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "1",
+    ".env"
+   ]
+  }
+ }
+}

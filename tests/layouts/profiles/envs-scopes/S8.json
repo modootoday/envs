@@ -1,0 +1,28 @@
+{
+ "profile": "envs-scopes",
+ "case": "S8",
+ "title": "NODE_ENV=dev means development; other environments drop",
+ "derived": "source-reading",
+ "reference": "@modootoday/envs-config 0.13.3 envFileList, envs 0.6.0 config()",
+ "files": {
+  "envs.domains.toml": "[domains.api]\nprefixes = [\"API_\"]\n\n[domains.web]\nprefixes = [\"WEB_\"]\n",
+  ".env.d/api.staging.local": "A=5\n",
+  ".env.d/api.development": "A=6\n"
+ },
+ "env": {
+  "NODE_ENV": "dev"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "6",
+    ".env.d/api.development"
+   ]
+  }
+ },
+ "plan": {
+  "env": [
+   ".env.d/api.development"
+  ]
+ }
+}

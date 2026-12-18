@@ -1,0 +1,35 @@
+{
+ "profile": "vite",
+ "case": "V4",
+ "title": "an empty process value reaches an exposed key only",
+ "derived": "source-reading",
+ "reference": "vite 8.4.1 packages/vite/src/node/env.ts",
+ "files": {
+  ".env": "VITE_A=1\nB=1\n"
+ },
+ "env": {
+  "VITE_A": "",
+  "B": ""
+ },
+ "process_names": [
+  "VITE_A",
+  "B"
+ ],
+ "expect": {
+  "env": {
+   "VITE_A": [
+    "",
+    "process"
+   ],
+   "B": [
+    "1",
+    ".env"
+   ]
+  }
+ },
+ "exposed": {
+  "env": [
+   "VITE_A"
+  ]
+ }
+}

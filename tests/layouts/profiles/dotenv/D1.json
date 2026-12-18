@@ -1,0 +1,26 @@
+{
+ "profile": "dotenv",
+ "case": "D1",
+ "title": "one .env file, no process value",
+ "derived": "source-reading",
+ "reference": "dotenv 18.0.10 lib/main.js",
+ "files": {
+  ".env": "A=1\n"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "1",
+    ".env"
+   ]
+  }
+ },
+ "plan": {
+  "env": [
+   ".env"
+  ]
+ },
+ "detect": [
+  "dotenv"
+ ]
+}

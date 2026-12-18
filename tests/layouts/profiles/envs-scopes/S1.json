@@ -1,0 +1,29 @@
+{
+ "profile": "envs-scopes",
+ "case": "S1",
+ "title": "a local scope file ranks above the scope file",
+ "derived": "source-reading",
+ "reference": "@modootoday/envs-config 0.13.3 envFileList, envs 0.6.0 config()",
+ "files": {
+  "envs.domains.toml": "[domains.api]\nprefixes = [\"API_\"]\n\n[domains.web]\nprefixes = [\"WEB_\"]\n",
+  ".env.d/api": "A=1\n",
+  ".env.d/api.local": "A=2\n"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "2",
+    ".env.d/api.local"
+   ]
+  }
+ },
+ "plan": {
+  "env": [
+   ".env.d/api.local",
+   ".env.d/api"
+  ]
+ },
+ "detect": [
+  "envs-scopes"
+ ]
+}

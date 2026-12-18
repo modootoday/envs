@@ -1,0 +1,29 @@
+{
+ "profile": "dotenv",
+ "case": "D2",
+ "title": "two paths without override: the first definition wins",
+ "derived": "source-reading",
+ "reference": "dotenv 18.0.10 lib/main.js",
+ "files": {
+  "a": "A=1\n",
+  "b": "A=2\nB=2\n"
+ },
+ "lists": {
+  "path": [
+   "a",
+   "b"
+  ]
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "1",
+    "a"
+   ],
+   "B": [
+    "2",
+    "b"
+   ]
+  }
+ }
+}

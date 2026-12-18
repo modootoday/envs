@@ -1,0 +1,82 @@
+{
+ "profile": "nextjs",
+ "case": "N1",
+ "title": "dev reads the mode local file first",
+ "derived": "source-reading",
+ "reference": "@next/env 16.5.0 index.ts",
+ "files": {
+  ".env.development.local": "A=4\n",
+  ".env.local": "A=2\n",
+  ".env.development": "A=3\n",
+  ".env": "A=1\n",
+  "next.config.js": "module.exports = {}\n"
+ },
+ "values": {
+  "command": "dev"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "4",
+    ".env.development.local"
+   ]
+  }
+ },
+ "runs": [
+  {
+   "plan": {
+    "env": [
+     ".env.development.local",
+     ".env.local",
+     ".env.development",
+     ".env"
+    ]
+   },
+   "detect": [
+    "nextjs"
+   ]
+  },
+  {
+   "files": {
+    ".env.local": "A=2\n",
+    ".env.development": "A=3\n",
+    ".env": "A=1\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "2",
+      ".env.local"
+     ]
+    }
+   }
+  },
+  {
+   "files": {
+    ".env.development": "A=3\n",
+    ".env": "A=1\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "3",
+      ".env.development"
+     ]
+    }
+   }
+  },
+  {
+   "files": {
+    ".env": "A=1\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "1",
+      ".env"
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "profile": "wrangler",
+ "case": "W8",
+ "title": ".env sees the process only when it is included",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".env": "B=${A}\n"
+ },
+ "env": {
+  "A": "p"
+ },
+ "process_names": [
+  "A"
+ ],
+ "expect": {
+  "worker-vars": {
+   "B": [
+    "",
+    ".env"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "env": {
+    "A": "p",
+    "CLOUDFLARE_INCLUDE_PROCESS_ENV": "true"
+   },
+   "expect": {
+    "worker-vars": {
+     "B": [
+      "p",
+      ".env"
+     ],
+     "A": [
+      "p",
+      "process"
+     ]
+    }
+   }
+  }
+ ]
+}

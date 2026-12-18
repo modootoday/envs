@@ -75,6 +75,34 @@ pub enum FindingCode {
     /// dotenv-expand: a key or a reference named after a member every JavaScript object
     /// inherits, such as constructor, which the reference mishandles.
     ReservedName,
+    /// Profile: a file the layout names is missing; the tool fails, or warns and goes on.
+    MissingFile,
+    /// Profile: no file of the layout exists, which the tool reports as an error.
+    NoFiles,
+    /// Profile: a parameter value the tool refuses, such as the Vite mode `local`.
+    ForbiddenParameter,
+    /// Profile: a parameter envs cannot read without running code took its documented default.
+    AssumedDefault,
+    /// envs-scopes: a file name segment that is neither an environment, a domain nor `local`;
+    /// the reference skips the file.
+    UnknownLayer,
+    /// Profile: a file the reference would read is passed over, such as a second
+    /// devcontainer configuration.
+    IgnoredFile,
+    /// Profile: a path the tool refuses because it is not absolute.
+    RelativePath,
+    /// Profile: a file whose bytes are not UTF-8.
+    NotUtf8,
+    /// Profile: the caller could not read a file the layout names.
+    ReadFailed,
+    /// Profile: a file the dialect refused; the code of the refusal is reported with it.
+    FileRefused,
+    /// example: a line with a key and no separator, which declares nothing.
+    NotDeclaration,
+    /// example: a key declared twice.
+    DuplicateKey,
+    /// Profile: a key that looks like a secret carries a prefix the tool exposes to clients.
+    ClientExposure,
 }
 
 impl FindingCode {
@@ -112,6 +140,19 @@ impl FindingCode {
             Self::CyclicReference => "cyclic-reference",
             Self::ExpansionLimit => "expansion-limit",
             Self::ReservedName => "reserved-name",
+            Self::MissingFile => "missing-file",
+            Self::NoFiles => "no-files",
+            Self::ForbiddenParameter => "forbidden-parameter",
+            Self::AssumedDefault => "assumed-default",
+            Self::UnknownLayer => "unknown-layer",
+            Self::IgnoredFile => "ignored-file",
+            Self::RelativePath => "relative-path",
+            Self::NotUtf8 => "not-utf8",
+            Self::ReadFailed => "read-failed",
+            Self::FileRefused => "file-refused",
+            Self::NotDeclaration => "not-declaration",
+            Self::DuplicateKey => "duplicate-key",
+            Self::ClientExposure => "client-exposure",
         }
     }
 }
