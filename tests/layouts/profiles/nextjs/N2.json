@@ -1,0 +1,40 @@
+{
+ "profile": "nextjs",
+ "case": "N2",
+ "title": "NODE_ENV=test skips .env.local",
+ "derived": "source-reading",
+ "reference": "@next/env 16.5.0 index.ts",
+ "files": {
+  ".env.local": "A=2\n",
+  ".env": "A=1\n"
+ },
+ "env": {
+  "NODE_ENV": "test"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "1",
+    ".env"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "files": {
+    ".env.local": "A=2\n",
+    ".env": "A=1\n",
+    ".env.test.local": "A=5\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "5",
+      ".env.test.local"
+     ]
+    }
+   }
+  }
+ ]
+}

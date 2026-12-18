@@ -1,0 +1,29 @@
+{
+ "profile": "wrangler",
+ "case": "W5",
+ "title": "--env-file replaces .dev.vars",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".dev.vars": "A=d\n",
+  "x": "A=x\n"
+ },
+ "lists": {
+  "env_files": [
+   "x"
+  ]
+ },
+ "expect": {
+  "worker-vars": {
+   "A": [
+    "x",
+    "x"
+   ]
+  }
+ },
+ "plan": {
+  "worker-vars": [
+   "x"
+  ]
+ }
+}

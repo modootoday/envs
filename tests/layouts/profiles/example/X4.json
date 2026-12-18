@@ -1,0 +1,18 @@
+{
+ "profile": "example",
+ "case": "X4",
+ "title": "a colon and space declares, a bare colon does not",
+ "derived": "source-reading",
+ "reference": "dotenv-safe 9.1.0 index.js with dotenv 18.0.10 parse",
+ "files": {
+  ".env.example": "E: x\nF:x\n"
+ },
+ "expect": {
+  "declarations": {
+   "E": [
+    "",
+    ".env.example"
+   ]
+  }
+ }
+}

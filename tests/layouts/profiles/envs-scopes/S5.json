@@ -1,0 +1,25 @@
+{
+ "profile": "envs-scopes",
+ "case": "S5",
+ "title": "example, README.md and bak files are ignored without a finding",
+ "derived": "source-reading",
+ "reference": "@modootoday/envs-config 0.13.3 envFileList, envs 0.6.0 config()",
+ "files": {
+  "envs.domains.toml": "[domains.api]\nprefixes = [\"API_\"]\n\n[domains.web]\nprefixes = [\"WEB_\"]\n",
+  ".env.d/example": "A=1\n",
+  ".env.d/README.md": "x\n",
+  ".env.d/bak1": "A=2\n",
+  ".env.d/api": "A=3\n"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "3",
+    ".env.d/api"
+   ]
+  }
+ },
+ "no_findings": [
+  "unknown-layer"
+ ]
+}

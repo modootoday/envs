@@ -1,0 +1,23 @@
+{
+ "profile": "vite",
+ "case": "V6",
+ "title": "files are merged before expansion, so a reference crosses files",
+ "derived": "source-reading",
+ "reference": "vite 8.4.1 packages/vite/src/node/env.ts",
+ "files": {
+  ".env": "VITE_Y=b\n",
+  ".env.local": "VITE_X=${VITE_Y}\n"
+ },
+ "expect": {
+  "env": {
+   "VITE_Y": [
+    "b",
+    ".env"
+   ],
+   "VITE_X": [
+    "b",
+    ".env.local"
+   ]
+  }
+ }
+}

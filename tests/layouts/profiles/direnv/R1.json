@@ -1,0 +1,24 @@
+{
+ "profile": "direnv",
+ "case": "R1",
+ "title": "an export wins over the process value",
+ "derived": "source-reading",
+ "reference": "direnv 2.38.2 internal/cmd/rc.go, stdlib.sh",
+ "files": {
+  ".envrc": "export A='x'\n"
+ },
+ "env": {
+  "A": "p"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "x",
+    ".envrc"
+   ]
+  }
+ },
+ "detect": [
+  "direnv"
+ ]
+}

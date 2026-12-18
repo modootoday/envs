@@ -1,0 +1,24 @@
+{
+ "profile": "wrangler",
+ "case": "W10",
+ "title": "wrangler's own process: an empty process value loses to .env",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".env": "CLOUDFLARE_ACCOUNT_ID=f\n"
+ },
+ "env": {
+  "CLOUDFLARE_ACCOUNT_ID": ""
+ },
+ "process_names": [
+  "CLOUDFLARE_ACCOUNT_ID"
+ ],
+ "expect": {
+  "cli-process": {
+   "CLOUDFLARE_ACCOUNT_ID": [
+    "f",
+    ".env"
+   ]
+  }
+ }
+}

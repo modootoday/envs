@@ -1,0 +1,21 @@
+{
+ "profile": "nextjs",
+ "case": "N4",
+ "title": "an empty process value wins",
+ "derived": "source-reading",
+ "reference": "@next/env 16.5.0 index.ts",
+ "files": {
+  ".env": "A=1\n"
+ },
+ "env": {
+  "A": ""
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "",
+    "process"
+   ]
+  }
+ }
+}

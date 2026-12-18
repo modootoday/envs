@@ -1,0 +1,52 @@
+{
+ "profile": "wrangler",
+ "case": "W9",
+ "title": "secrets from files rank above config vars; required secrets filter",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".dev.vars": "A=d\nZ=z\n"
+ },
+ "overlays": {
+  "vars": {
+   "A": "c",
+   "V": "1"
+  }
+ },
+ "expect": {
+  "worker-vars": {
+   "A": [
+    "d",
+    ".dev.vars"
+   ],
+   "Z": [
+    "z",
+    ".dev.vars"
+   ],
+   "V": [
+    "1",
+    "overlay:vars"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "lists": {
+    "secrets_required": []
+   },
+   "expect": {
+    "worker-vars": {
+     "A": [
+      "d",
+      ".dev.vars"
+     ],
+     "V": [
+      "1",
+      "overlay:vars"
+     ]
+    }
+   }
+  }
+ ]
+}

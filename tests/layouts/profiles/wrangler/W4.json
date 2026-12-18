@@ -1,0 +1,32 @@
+{
+ "profile": "wrangler",
+ "case": "W4",
+ "title": "with no .dev.vars the .env files load, environment local last",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".env": "A=1\n",
+  ".env.local": "A=2\n",
+  ".env.staging": "A=3\n",
+  ".env.staging.local": "A=4\n"
+ },
+ "values": {
+  "env": "staging"
+ },
+ "expect": {
+  "worker-vars": {
+   "A": [
+    "4",
+    ".env.staging.local"
+   ]
+  }
+ },
+ "plan": {
+  "worker-vars": [
+   ".env",
+   ".env.local",
+   ".env.staging",
+   ".env.staging.local"
+  ]
+ }
+}

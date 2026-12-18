@@ -1,0 +1,27 @@
+{
+ "profile": "vite",
+ "case": "V8",
+ "title": "build with no mode reads the production files",
+ "derived": "source-reading",
+ "reference": "vite 8.4.1 packages/vite/src/node/env.ts",
+ "files": {
+  ".env.production": "A=3\n",
+  ".env.development": "A=9\n"
+ },
+ "values": {
+  "command": "build"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "3",
+    ".env.production"
+   ]
+  }
+ },
+ "plan": {
+  "env": [
+   ".env.production"
+  ]
+ }
+}

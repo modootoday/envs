@@ -1,0 +1,21 @@
+{
+ "profile": "wrangler",
+ "case": "W2",
+ "title": "with no environment file, .dev.vars is used",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".dev.vars": "A=d\n"
+ },
+ "values": {
+  "env": "staging"
+ },
+ "expect": {
+  "worker-vars": {
+   "A": [
+    "d",
+    ".dev.vars"
+   ]
+  }
+ }
+}

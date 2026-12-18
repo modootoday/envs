@@ -1,0 +1,31 @@
+{
+ "profile": "wrangler",
+ "case": "W1",
+ "title": "the named environment's .dev.vars replaces .dev.vars",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".dev.vars.staging": "A=s\n",
+  ".dev.vars": "A=d\nB=b\n",
+  "wrangler.toml": "name = \"w\"\n"
+ },
+ "values": {
+  "env": "staging"
+ },
+ "expect": {
+  "worker-vars": {
+   "A": [
+    "s",
+    ".dev.vars.staging"
+   ]
+  }
+ },
+ "plan": {
+  "worker-vars": [
+   ".dev.vars.staging"
+  ]
+ },
+ "detect": [
+  "wrangler"
+ ]
+}

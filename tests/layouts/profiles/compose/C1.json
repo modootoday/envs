@@ -1,0 +1,30 @@
+{
+ "profile": "compose",
+ "case": "C1",
+ "title": "project: a process value wins over .env",
+ "derived": "source-reading",
+ "reference": "docker compose 5.8.1, compose-go 2.17.0 cli/options.go and dotenv",
+ "files": {
+  ".env": "X=f\nY=g\n",
+  "compose.yaml": "services: {}\n"
+ },
+ "env": {
+  "X": "s"
+ },
+ "expect": {
+  "project": {
+   "X": [
+    "s",
+    "process"
+   ],
+   "Y": [
+    "g",
+    ".env"
+   ]
+  },
+  "service": {}
+ },
+ "detect": [
+  "compose"
+ ]
+}

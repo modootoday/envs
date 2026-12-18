@@ -1,0 +1,35 @@
+{
+ "profile": "systemd",
+ "case": "Y6",
+ "title": "a relative path fails, or is skipped with a dash",
+ "derived": "source-reading",
+ "reference": "systemd 262.2 src/core/execute.c, man/systemd.exec.xml",
+ "files": {
+  "rel.env": "A=1\n"
+ },
+ "lists": {
+  "environment_file": [
+   "rel.env"
+  ]
+ },
+ "refused": {
+  "service": "relative-path"
+ },
+ "expect": {
+  "service": {}
+ },
+ "runs": [
+  {},
+  {
+   "lists": {
+    "environment_file": [
+     "-rel.env"
+    ]
+   },
+   "refused": {},
+   "findings": [
+    "relative-path rel.env"
+   ]
+  }
+ ]
+}

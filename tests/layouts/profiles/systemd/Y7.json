@@ -1,0 +1,26 @@
+{
+ "profile": "systemd",
+ "case": "Y7",
+ "title": "an export prefix makes an invalid name that is dropped",
+ "derived": "source-reading",
+ "reference": "systemd 262.2 src/core/execute.c, man/systemd.exec.xml",
+ "files": {
+  "/x": "export A=1\nB=2\n"
+ },
+ "lists": {
+  "environment_file": [
+   "/x"
+  ]
+ },
+ "expect": {
+  "service": {
+   "B": [
+    "2",
+    "/x"
+   ]
+  }
+ },
+ "findings": [
+  "invalid-key /x"
+ ]
+}

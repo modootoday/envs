@@ -1,0 +1,25 @@
+{
+ "profile": "dotenv",
+ "case": "D4",
+ "title": "a process value wins even when empty",
+ "derived": "source-reading",
+ "reference": "dotenv 18.0.10 lib/main.js",
+ "files": {
+  ".env": "A=1\nB=2\n"
+ },
+ "env": {
+  "A": ""
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "",
+    "process"
+   ],
+   "B": [
+    "2",
+    ".env"
+   ]
+  }
+ }
+}

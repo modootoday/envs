@@ -1,0 +1,25 @@
+{
+ "profile": "dotenv-flow",
+ "case": "F1",
+ "title": ".env.local overrides .env when NODE_ENV is unset",
+ "derived": "source-reading",
+ "reference": "dotenv-flow 4.1.0 lib/dotenv-flow.js",
+ "files": {
+  ".env": "A=1\n",
+  ".env.local": "A=2\n"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "2",
+    ".env.local"
+   ]
+  }
+ },
+ "plan": {
+  "env": [
+   ".env",
+   ".env.local"
+  ]
+ }
+}

@@ -1,0 +1,42 @@
+{
+ "profile": "envs-scopes",
+ "case": "S2",
+ "title": "the environment layer applies only when an environment is set",
+ "derived": "source-reading",
+ "reference": "@modootoday/envs-config 0.13.3 envFileList, envs 0.6.0 config()",
+ "files": {
+  "envs.domains.toml": "[domains.api]\nprefixes = [\"API_\"]\n\n[domains.web]\nprefixes = [\"WEB_\"]\n",
+  ".env.d/api": "A=1\n",
+  ".env.d/api.production": "A=3\n"
+ },
+ "env": {
+  "NODE_ENV": "production"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "3",
+    ".env.d/api.production"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "env": {},
+   "expect": {
+    "env": {
+     "A": [
+      "1",
+      ".env.d/api"
+     ]
+    }
+   },
+   "plan": {
+    "env": [
+     ".env.d/api"
+    ]
+   }
+  }
+ ]
+}

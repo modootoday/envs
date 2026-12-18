@@ -1,0 +1,34 @@
+{
+ "profile": "devcontainer",
+ "case": "E2",
+ "title": "a localEnv default applies only when the variable is unset",
+ "derived": "source-reading",
+ "reference": "@devcontainers/cli 0.91.0 variableSubstitution.ts, containers.dev spec",
+ "files": {
+  ".devcontainer/devcontainer.json": "{\"containerEnv\": {\"A\": \"${localEnv:H:def}\"}}\n"
+ },
+ "expect": {
+  "container": {
+   "A": [
+    "def",
+    ".devcontainer/devcontainer.json"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "env": {
+    "H": ""
+   },
+   "expect": {
+    "container": {
+     "A": [
+      "",
+      ".devcontainer/devcontainer.json"
+     ]
+    }
+   }
+  }
+ ]
+}

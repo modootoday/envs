@@ -1,0 +1,36 @@
+{
+ "profile": "compose",
+ "case": "C10",
+ "title": "service: a bare name takes the project value or is left out",
+ "derived": "source-reading",
+ "reference": "docker compose 5.8.1, compose-go 2.17.0 cli/options.go and dotenv",
+ "files": {
+  ".env": "X=p\n",
+  "a": "X\n"
+ },
+ "lists": {
+  "env_file": [
+   "a"
+  ]
+ },
+ "expect": {
+  "service": {
+   "X": [
+    "p",
+    "a"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "files": {
+    ".env": "Z=1\n",
+    "a": "X\n"
+   },
+   "expect": {
+    "service": {}
+   }
+  }
+ ]
+}

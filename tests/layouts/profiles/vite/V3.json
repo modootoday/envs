@@ -1,0 +1,22 @@
+{
+ "profile": "vite",
+ "case": "V3",
+ "title": "mode local is refused",
+ "derived": "source-reading",
+ "reference": "vite 8.4.1 packages/vite/src/node/env.ts",
+ "files": {
+  ".env": "A=1\n"
+ },
+ "values": {
+  "mode": "local"
+ },
+ "refused": {
+  "env": "forbidden-parameter"
+ },
+ "expect": {
+  "env": {}
+ },
+ "findings": [
+  "forbidden-parameter mode"
+ ]
+}

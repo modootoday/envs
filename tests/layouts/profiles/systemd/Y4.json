@@ -1,0 +1,32 @@
+{
+ "profile": "systemd",
+ "case": "Y4",
+ "title": "a dash prefix skips a missing file, none fails",
+ "derived": "source-reading",
+ "reference": "systemd 262.2 src/core/execute.c, man/systemd.exec.xml",
+ "files": {},
+ "lists": {
+  "environment_file": [
+   "-/missing"
+  ]
+ },
+ "expect": {
+  "service": {}
+ },
+ "findings": [
+  "missing-file /missing"
+ ],
+ "runs": [
+  {},
+  {
+   "lists": {
+    "environment_file": [
+     "/missing"
+    ]
+   },
+   "refused": {
+    "service": "missing-file"
+   }
+  }
+ ]
+}

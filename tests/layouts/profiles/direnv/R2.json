@@ -1,0 +1,36 @@
+{
+ "profile": "direnv",
+ "case": "R2",
+ "title": "statement order: a later dotenv wins, a later export wins",
+ "derived": "source-reading",
+ "reference": "direnv 2.38.2 internal/cmd/rc.go, stdlib.sh",
+ "files": {
+  ".envrc": "export A=1\ndotenv\n",
+  ".env": "A=2\n"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "2",
+    ".env"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "files": {
+    ".envrc": "dotenv\nexport A=1\n",
+    ".env": "A=2\n"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "1",
+      ".envrc"
+     ]
+    }
+   }
+  }
+ ]
+}

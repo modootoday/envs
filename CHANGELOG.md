@@ -75,6 +75,14 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   file becomes the owner, the trust record goes to the local state directory (`ENVS_STATE_DIR`,
   which must be absolute, or the platform default), and the fresh recovery codes are printed
   once on standard output.
+- `envs-ingest` profiles (`docs/layouts/profiles.md`): eleven built-in profiles as data
+  (dotenv, dotenv-flow, Vite, Next.js, Compose, Wrangler, envs-scopes, direnv, systemd, Dev
+  Containers, example), a resolver that plans which files each target reads in which order
+  over a caller-supplied tree, a merge that returns every value with its origin (profile, path,
+  dialect, lines; process; overlay; earlier target) and findings, and detection with evidence.
+  Exposure prefixes (`VITE_`, `NEXT_PUBLIC_`) tag keys and never filter them. Behavior the
+  reference source leaves open is refused or reported as unconfirmed and listed as a pending
+  probe. 82 precedence cases under `tests/layouts/profiles`.
 - Passphrases and recovery codes are read without echo from the terminal through `rpassword`
   7.5.5 (the CLI's only new dependency, with `rtoolbox`), or one per line from piped standard
   input; never from the arguments.

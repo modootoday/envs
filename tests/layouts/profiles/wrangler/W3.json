@@ -1,0 +1,24 @@
+{
+ "profile": "wrangler",
+ "case": "W3",
+ "title": ".dev.vars present means .env is not read",
+ "derived": "source-reading",
+ "reference": "wrangler 4.171.0 src/dev/dev-vars.ts and src/config/dot-env.ts",
+ "files": {
+  ".dev.vars": "A=d\n",
+  ".env": "A=e\n"
+ },
+ "expect": {
+  "worker-vars": {
+   "A": [
+    "d",
+    ".dev.vars"
+   ]
+  }
+ },
+ "plan": {
+  "worker-vars": [
+   ".dev.vars"
+  ]
+ }
+}

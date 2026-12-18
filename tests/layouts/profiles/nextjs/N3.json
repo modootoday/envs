@@ -1,0 +1,30 @@
+{
+ "profile": "nextjs",
+ "case": "N3",
+ "title": "a NODE_ENV other than test does not pick the mode",
+ "derived": "source-reading",
+ "reference": "@next/env 16.5.0 index.ts",
+ "files": {
+  ".env.staging": "A=9\n",
+  ".env.production": "A=3\n"
+ },
+ "env": {
+  "NODE_ENV": "staging"
+ },
+ "values": {
+  "command": "build"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "3",
+    ".env.production"
+   ]
+  }
+ },
+ "plan": {
+  "env": [
+   ".env.production"
+  ]
+ }
+}

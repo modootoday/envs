@@ -1,0 +1,23 @@
+{
+ "profile": "nextjs",
+ "case": "N6",
+ "title": "a higher file cannot see a lower file's value",
+ "derived": "source-reading",
+ "reference": "@next/env 16.5.0 index.ts",
+ "files": {
+  ".env.local": "C=${B}\n",
+  ".env": "B=x\n"
+ },
+ "expect": {
+  "env": {
+   "C": [
+    "",
+    ".env.local"
+   ],
+   "B": [
+    "x",
+    ".env"
+   ]
+  }
+ }
+}

@@ -1,0 +1,21 @@
+{
+ "profile": "devcontainer",
+ "case": "E3",
+ "title": "an unset localEnv with no default is empty",
+ "derived": "source-reading",
+ "reference": "@devcontainers/cli 0.91.0 variableSubstitution.ts, containers.dev spec",
+ "files": {
+  ".devcontainer/devcontainer.json": "{\"containerEnv\": {\"A\": \"${localEnv:H}\"}}\n"
+ },
+ "expect": {
+  "container": {
+   "A": [
+    "",
+    ".devcontainer/devcontainer.json"
+   ]
+  }
+ },
+ "findings": [
+  "unset-variable .devcontainer/devcontainer.json"
+ ]
+}

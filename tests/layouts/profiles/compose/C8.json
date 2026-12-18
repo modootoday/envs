@@ -1,0 +1,29 @@
+{
+ "profile": "compose",
+ "case": "C8",
+ "title": "service: format raw keeps the line as written",
+ "derived": "source-reading",
+ "reference": "docker compose 5.8.1, compose-go 2.17.0 cli/options.go and dotenv",
+ "files": {
+  "a": "X=\"q $Y\" # c\n"
+ },
+ "file_refs": {
+  "env_file": [
+   {
+    "path": "a",
+    "raw": true
+   }
+  ]
+ },
+ "env": {
+  "Y": "p"
+ },
+ "expect": {
+  "service": {
+   "X": [
+    "\"q $Y\" # c",
+    "a"
+   ]
+  }
+ }
+}

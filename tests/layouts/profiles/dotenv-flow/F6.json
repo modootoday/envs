@@ -1,0 +1,19 @@
+{
+ "profile": "dotenv-flow",
+ "case": "F6",
+ "title": "no matching file: the read fails and nothing is imported",
+ "derived": "source-reading",
+ "reference": "dotenv-flow 4.1.0 lib/dotenv-flow.js",
+ "files": {
+  "other": "A=1\n"
+ },
+ "refused": {
+  "env": "no-files"
+ },
+ "expect": {
+  "env": {}
+ },
+ "findings": [
+  "no-files"
+ ]
+}

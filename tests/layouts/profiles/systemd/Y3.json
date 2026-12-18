@@ -1,0 +1,33 @@
+{
+ "profile": "systemd",
+ "case": "Y3",
+ "title": "a glob reads its matches in sorted order",
+ "derived": "source-reading",
+ "reference": "systemd 262.2 src/core/execute.c, man/systemd.exec.xml",
+ "files": {
+  "/x/b.env": "A=b\n",
+  "/x/a.env": "A=a\n"
+ },
+ "lists": {
+  "environment_file": [
+   "/x/*.env"
+  ]
+ },
+ "expect": {
+  "service": {
+   "A": [
+    "b",
+    "/x/b.env"
+   ]
+  }
+ },
+ "plan": {
+  "service": [
+   "/x/a.env",
+   "/x/b.env"
+  ]
+ },
+ "findings": [
+  "unconfirmed /x/*.env"
+ ]
+}

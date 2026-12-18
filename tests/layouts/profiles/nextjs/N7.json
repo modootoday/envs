@@ -1,0 +1,22 @@
+{
+ "profile": "nextjs",
+ "case": "N7",
+ "title": "a forward reference inside one file resolves",
+ "derived": "source-reading",
+ "reference": "@next/env 16.5.0 index.ts",
+ "files": {
+  ".env": "C=${B}\nB=x\n"
+ },
+ "expect": {
+  "env": {
+   "C": [
+    "x",
+    ".env"
+   ],
+   "B": [
+    "x",
+    ".env"
+   ]
+  }
+ }
+}

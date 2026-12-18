@@ -1,0 +1,42 @@
+{
+ "profile": "vite",
+ "case": "V5",
+ "title": "no forward references inside the merged object",
+ "derived": "source-reading",
+ "reference": "vite 8.4.1 packages/vite/src/node/env.ts",
+ "files": {
+  ".env": "VITE_X=a${VITE_Y}\nVITE_Y=b\n"
+ },
+ "expect": {
+  "env": {
+   "VITE_X": [
+    "a",
+    ".env"
+   ],
+   "VITE_Y": [
+    "b",
+    ".env"
+   ]
+  }
+ },
+ "runs": [
+  {},
+  {
+   "env": {
+    "VITE_Y": "p"
+   },
+   "expect": {
+    "env": {
+     "VITE_X": [
+      "ap",
+      ".env"
+     ],
+     "VITE_Y": [
+      "p",
+      "process"
+     ]
+    }
+   }
+  }
+ ]
+}

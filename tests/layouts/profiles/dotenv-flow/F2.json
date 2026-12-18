@@ -1,0 +1,27 @@
+{
+ "profile": "dotenv-flow",
+ "case": "F2",
+ "title": "NODE_ENV=test skips .env.local",
+ "derived": "source-reading",
+ "reference": "dotenv-flow 4.1.0 lib/dotenv-flow.js",
+ "files": {
+  ".env": "A=1\n",
+  ".env.local": "A=2\n"
+ },
+ "env": {
+  "NODE_ENV": "test"
+ },
+ "expect": {
+  "env": {
+   "A": [
+    "1",
+    ".env"
+   ]
+  }
+ },
+ "plan": {
+  "env": [
+   ".env"
+  ]
+ }
+}

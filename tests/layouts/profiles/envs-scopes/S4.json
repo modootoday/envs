@@ -1,0 +1,23 @@
+{
+ "profile": "envs-scopes",
+ "case": "S4",
+ "title": "an unknown segment skips the file with a finding",
+ "derived": "source-reading",
+ "reference": "@modootoday/envs-config 0.13.3 envFileList, envs 0.6.0 config()",
+ "files": {
+  "envs.domains.toml": "[domains.api]\nprefixes = [\"API_\"]\n\n[domains.web]\nprefixes = [\"WEB_\"]\n",
+  ".env.d/unknownseg": "A=1\n",
+  ".env.d/web": "B=1\n"
+ },
+ "expect": {
+  "env": {
+   "B": [
+    "1",
+    ".env.d/web"
+   ]
+  }
+ },
+ "findings": [
+  "unknown-layer .env.d/unknownseg"
+ ]
+}

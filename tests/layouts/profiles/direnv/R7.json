@@ -1,0 +1,32 @@
+{
+ "profile": "direnv",
+ "case": "R7",
+ "title": "a lone .env is an rc file only with load_dotenv",
+ "derived": "source-reading",
+ "reference": "direnv 2.38.2 internal/cmd/rc.go, stdlib.sh",
+ "files": {
+  ".env": "A=1\n"
+ },
+ "expect": {
+  "env": {}
+ },
+ "detect": [
+  "dotenv"
+ ],
+ "runs": [
+  {},
+  {
+   "values": {
+    "load_dotenv": "true"
+   },
+   "expect": {
+    "env": {
+     "A": [
+      "1",
+      ".env"
+     ]
+    }
+   }
+  }
+ ]
+}

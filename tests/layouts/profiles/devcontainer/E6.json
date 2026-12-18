@@ -1,0 +1,27 @@
+{
+ "profile": "devcontainer",
+ "case": "E6",
+ "title": "of two default locations the first is used",
+ "derived": "source-reading",
+ "reference": "@devcontainers/cli 0.91.0 variableSubstitution.ts, containers.dev spec",
+ "files": {
+  ".devcontainer/devcontainer.json": "{\"containerEnv\": {\"A\": \"1\"}}\n",
+  ".devcontainer.json": "{\"containerEnv\": {\"A\": \"2\"}}\n"
+ },
+ "expect": {
+  "container": {
+   "A": [
+    "1",
+    ".devcontainer/devcontainer.json"
+   ]
+  }
+ },
+ "plan": {
+  "container": [
+   ".devcontainer/devcontainer.json"
+  ]
+ },
+ "findings": [
+  "ignored-file .devcontainer.json"
+ ]
+}

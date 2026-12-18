@@ -1,0 +1,21 @@
+{
+ "profile": "example",
+ "case": "X2",
+ "title": "a bare name is not a declaration",
+ "derived": "source-reading",
+ "reference": "dotenv-safe 9.1.0 index.js with dotenv 18.0.10 parse",
+ "files": {
+  ".env.example": "C\nA=1\n"
+ },
+ "expect": {
+  "declarations": {
+   "A": [
+    "",
+    ".env.example"
+   ]
+  }
+ },
+ "findings": [
+  "not-declaration .env.example"
+ ]
+}
