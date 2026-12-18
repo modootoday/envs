@@ -29,7 +29,11 @@ impl Mapping for Names<'_> {
     }
 }
 
-pub(super) fn run(units: &[Vec<&Entry>], env: &dyn Lookup, out: &mut Out) -> Result<(), ExpansionError> {
+pub(super) fn run(
+    units: &[Vec<&Entry>],
+    env: &dyn Lookup,
+    out: &mut Out,
+) -> Result<(), ExpansionError> {
     let mut read: HashMap<String, Zeroizing<String>> = HashMap::new();
     for (u, unit) in units.iter().enumerate() {
         for (i, entry) in unit.iter().enumerate() {

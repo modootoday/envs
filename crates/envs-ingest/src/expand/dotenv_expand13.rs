@@ -2,8 +2,8 @@
 //! is expanded against the keys before it and the process environment, which wins even when
 //! empty. After each replacement the value is searched again from its start.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
@@ -18,7 +18,11 @@ use super::{ExpansionError, Lookup, Out, Site};
 
 type Env = HashMap<String, Zeroizing<String>>;
 
-pub(super) fn run(units: &[Vec<&Entry>], env: &dyn Lookup, out: &mut Out) -> Result<(), ExpansionError> {
+pub(super) fn run(
+    units: &[Vec<&Entry>],
+    env: &dyn Lookup,
+    out: &mut Out,
+) -> Result<(), ExpansionError> {
     let mut written: Env = HashMap::new();
     for (u, unit) in units.iter().enumerate() {
         let object = Object::new(unit);

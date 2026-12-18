@@ -119,7 +119,12 @@ fn resolve(
         let replaced = match pass {
             Pass::Host => host_variable(whole, variable, &args, ctx, report)?,
             Pass::Id if variable == "devcontainerId" => {
-                match ctx.host.devcontainer_id.as_deref().filter(|id| !id.is_empty()) {
+                match ctx
+                    .host
+                    .devcontainer_id
+                    .as_deref()
+                    .filter(|id| !id.is_empty())
+                {
                     Some(id) => Zeroizing::new(id.to_owned()),
                     None => unresolved(whole, report),
                 }
@@ -142,7 +147,12 @@ fn resolve(
 }
 
 /// The next position at or after `from` where `want` holds, cached while it lies ahead.
-fn next(cache: &mut Option<Option<usize>>, s: &str, from: usize, want: fn(char) -> bool) -> Option<usize> {
+fn next(
+    cache: &mut Option<Option<usize>>,
+    s: &str,
+    from: usize,
+    want: fn(char) -> bool,
+) -> Option<usize> {
     match *cache {
         Some(Some(p)) if p >= from => Some(p),
         Some(None) => None,
@@ -176,7 +186,11 @@ fn host_variable(
             let Some(name) = args.first() else {
                 return Err(FindingCode::InvalidTemplate);
             };
-            let name = if windows { name.to_lowercase() } else { (*name).to_owned() };
+            let name = if windows {
+                name.to_lowercase()
+            } else {
+                (*name).to_owned()
+            };
             match ctx.env.get(&name) {
                 Some(v) => v,
                 None => match args.get(1) {
@@ -191,7 +205,13 @@ fn host_variable(
         "localWorkspaceFolder" => local.map_or_else(|| unresolved(whole, report), text),
         "localWorkspaceFolderBasename" => local.map_or_else(
             || unresolved(whole, report),
-            |p| text(if windows { win32_basename(p) } else { posix_basename(p) }),
+            |p| {
+                text(if windows {
+                    win32_basename(p)
+                } else {
+                    posix_basename(p)
+                })
+            },
         ),
         "containerWorkspaceFolder" => container.map_or_else(|| unresolved(whole, report), text),
         "containerWorkspaceFolderBasename" => {

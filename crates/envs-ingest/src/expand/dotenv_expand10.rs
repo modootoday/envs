@@ -20,7 +20,11 @@ const STEPS: usize = 1000;
 
 type Env = HashMap<String, Zeroizing<String>>;
 
-pub(super) fn run(units: &[Vec<&Entry>], env: &dyn Lookup, out: &mut Out) -> Result<(), ExpansionError> {
+pub(super) fn run(
+    units: &[Vec<&Entry>],
+    env: &dyn Lookup,
+    out: &mut Out,
+) -> Result<(), ExpansionError> {
     let mut written: Env = HashMap::new();
     for (u, unit) in units.iter().enumerate() {
         let object = Object::new(unit);
@@ -76,7 +80,10 @@ struct Group {
 }
 
 impl Stage<'_> {
-    fn interpolate(&mut self, mut value: Zeroizing<String>) -> Result<Zeroizing<String>, ExpansionError> {
+    fn interpolate(
+        &mut self,
+        mut value: Zeroizing<String>,
+    ) -> Result<Zeroizing<String>, ExpansionError> {
         for _ in 0..=STEPS {
             self.work.spend(value.len(), self.at)?;
             let Some(last) = last_unescaped_dollar(&value) else {
@@ -90,7 +97,11 @@ impl Stage<'_> {
                 return Err(self.at.refuse(FindingCode::ReservedName));
             }
             let from_env = (self.environment)(name).filter(|v| !v.is_empty());
-            let default = g.default.clone().map(|d| &value[d]).filter(|d| !d.is_empty());
+            let default = g
+                .default
+                .clone()
+                .map(|d| &value[d])
+                .filter(|d| !d.is_empty());
             let replacement = if let Some(v) = from_env {
                 self.work.grant(name, v.len());
                 v
@@ -142,7 +153,10 @@ fn group_at(s: &str, at: usize) -> Option<Group> {
     let mut default = None;
     if b[p..].starts_with(b":-") {
         let from = p + 2;
-        let n = b[from..].iter().take_while(|c| **c != b'}' && **c != b'\\').count();
+        let n = b[from..]
+            .iter()
+            .take_while(|c| **c != b'}' && **c != b'\\')
+            .count();
         default = Some(from..from + n);
         p = from + n;
     }
@@ -172,7 +186,9 @@ mod tests {
                 )
             })
         };
-        let some = |t: &str, n: &str, d: Option<&str>| Some((t.to_owned(), n.to_owned(), d.map(str::to_owned)));
+        let some = |t: &str, n: &str, d: Option<&str>| {
+            Some((t.to_owned(), n.to_owned(), d.map(str::to_owned)))
+        };
         assert_eq!(read("x$A}y"), some("$A}", "A", None));
         assert_eq!(read("${A:-b\\c}"), some("${A:-b", "A", Some("b")));
         assert_eq!(read("${A:-}"), some("${A:-}", "A", Some("")));

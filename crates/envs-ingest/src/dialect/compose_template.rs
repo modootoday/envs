@@ -179,7 +179,13 @@ fn substitute_at(s: &str, m: &mut dyn Mapping, depth: usize) -> Result<Zeroizing
                 let op = op_len(&inner.as_bytes()[name..]);
                 if op > 0 {
                     i = at + head.len();
-                    apply(&inner[..name], &inner[name..name + op], &inner[name + op..], m, depth)?
+                    apply(
+                        &inner[..name],
+                        &inner[name..name + op],
+                        &inner[name + op..],
+                        m,
+                        depth,
+                    )?
                 } else {
                     i = end;
                     lookup(m, &inner[..name])
@@ -219,7 +225,9 @@ fn apply(
     let empty = || Zeroizing::new(String::new());
     match op {
         ":-" | "-" if (op == ":-" && !full) || !set => substitute_at(rest, m, depth + 1),
-        ":+" | "+" if (op == ":+" && full) || (op == "+" && set) => substitute_at(rest, m, depth + 1),
+        ":+" | "+" if (op == ":+" && full) || (op == "+" && set) => {
+            substitute_at(rest, m, depth + 1)
+        }
         ":+" | "+" => Ok(value.unwrap_or_else(empty)),
         ":?" | "?" if (op == ":?" && !full) || !set => {
             substitute_at(rest, m, depth + 1)?;

@@ -59,7 +59,11 @@ fn check(stage: Expansion, name: &str, case: &Json) -> Vec<String> {
         .expect("inputs")
         .arr()
         .iter()
-        .map(|i| dialect.parse(i.str().as_bytes()).expect("the dialect reads every input"))
+        .map(|i| {
+            dialect
+                .parse(i.str().as_bytes())
+                .expect("the dialect reads every input")
+        })
         .collect();
     let vars = env(case);
     let lookup = |name: &str| vars.get(name).map(|v| Zeroizing::new(v.clone()));
@@ -81,7 +85,11 @@ fn check(stage: Expansion, name: &str, case: &Json) -> Vec<String> {
     let mut problems = Vec::new();
     let units = case.get("units").expect("units").arr();
     if units.len() != docs.len() {
-        problems.push(format!("{name}: {} units, expected {}", docs.len(), units.len()));
+        problems.push(format!(
+            "{name}: {} units, expected {}",
+            docs.len(),
+            units.len()
+        ));
     }
     for (u, (doc, want)) in docs.iter().zip(units).enumerate() {
         let got: Vec<String> = doc
@@ -223,7 +231,9 @@ fn no_value_reaches_debug_or_errors() {
         assert!(!shown.contains(SECRET), "{stage:?}: {shown}");
     }
     let json = format!("{{\"containerEnv\": {{\"A\": \"{SECRET}${{localEnv:H}}\"}}}}");
-    let doc = Dialect::DevcontainerJson.parse(json.as_bytes()).expect("parse");
+    let doc = Dialect::DevcontainerJson
+        .parse(json.as_bytes())
+        .expect("parse");
     let x = Expansion::Devcontainer
         .expand_documents(&[&doc], &lookup, &HostContext::default())
         .expect("expand");

@@ -14,7 +14,11 @@ use super::{ExpansionError, Lookup, Out, Site};
 
 type Env = HashMap<String, Zeroizing<String>>;
 
-pub(super) fn run(units: &[Vec<&Entry>], env: &dyn Lookup, out: &mut Out) -> Result<(), ExpansionError> {
+pub(super) fn run(
+    units: &[Vec<&Entry>],
+    env: &dyn Lookup,
+    out: &mut Out,
+) -> Result<(), ExpansionError> {
     let mut exported: Env = HashMap::new();
     for (u, unit) in units.iter().enumerate() {
         let mut dotenv: Env = HashMap::new();
@@ -86,7 +90,10 @@ fn expand_env(
 }
 
 fn is_special(c: u8) -> bool {
-    matches!(c, b'*' | b'#' | b'$' | b'@' | b'!' | b'?' | b'-' | b'0'..=b'9')
+    matches!(
+        c,
+        b'*' | b'#' | b'$' | b'@' | b'!' | b'?' | b'-' | b'0'..=b'9'
+    )
 }
 
 fn is_alnum(c: u8) -> bool {
@@ -130,7 +137,11 @@ fn os_expand(s: &str, mapping: &mut dyn FnMut(&str) -> Zeroizing<String>, out: &
             (Some(&s[t..=t]), 1)
         } else {
             let n = b[t..].iter().take_while(|c| is_alnum(**c)).count();
-            if n == 0 { (None, 0) } else { (Some(&s[t..t + n]), n) }
+            if n == 0 {
+                (None, 0)
+            } else {
+                (Some(&s[t..t + n]), n)
+            }
         };
         match name {
             Some(n) => out.push_str(&mapping(n)),
