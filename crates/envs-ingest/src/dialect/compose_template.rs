@@ -228,7 +228,6 @@ fn apply(
         ":+" | "+" if (op == ":+" && full) || (op == "+" && set) => {
             substitute_at(rest, m, depth + 1)
         }
-        ":+" | "+" => Ok(value.unwrap_or_else(empty)),
         ":?" | "?" if (op == ":?" && !full) || !set => {
             substitute_at(rest, m, depth + 1)?;
             Err(Failure::Required)

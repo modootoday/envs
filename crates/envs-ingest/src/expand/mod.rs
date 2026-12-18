@@ -188,7 +188,7 @@ impl Expansion {
             Self::DotenvExpand10 => dotenv_expand10::run(units, env, &mut out)?,
             Self::DotenvExpand13 => dotenv_expand13::run(units, env, &mut out)?,
             Self::Compose => compose::run(units, env, &mut out)?,
-            Self::Direnv => direnv::run(units, env, &mut out)?,
+            Self::Direnv => direnv::run(units, env, &mut out),
             Self::Devcontainer => devcontainer::run(units, env, host, &mut out)?,
         }
         Ok(Expanded {

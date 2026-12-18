@@ -10,15 +10,11 @@ use zeroize::Zeroizing;
 use crate::cst::{Entry, QuoteStyle};
 use crate::finding::FindingCode;
 
-use super::{ExpansionError, Lookup, Out, Site};
+use super::{Lookup, Out, Site};
 
 type Env = HashMap<String, Zeroizing<String>>;
 
-pub(super) fn run(
-    units: &[Vec<&Entry>],
-    env: &dyn Lookup,
-    out: &mut Out,
-) -> Result<(), ExpansionError> {
+pub(super) fn run(units: &[Vec<&Entry>], env: &dyn Lookup, out: &mut Out) {
     let mut exported: Env = HashMap::new();
     for (u, unit) in units.iter().enumerate() {
         let mut dotenv: Env = HashMap::new();
@@ -50,7 +46,6 @@ pub(super) fn run(
         }
         exported.extend(dotenv);
     }
-    Ok(())
 }
 
 fn expand_env(
@@ -103,53 +98,53 @@ fn is_alnum(c: u8) -> bool {
 /// Go `os.Expand` with `getShellName`. The next closing brace is remembered, so a run of
 /// unclosed `${` costs linear time.
 fn os_expand(s: &str, mapping: &mut dyn FnMut(&str) -> Zeroizing<String>, out: &mut String) {
-    let b = s.as_bytes();
+    let bytes = s.as_bytes();
     let mut next_close: Option<Option<usize>> = None;
     let mut copied = 0;
-    let mut j = 0;
-    while j < b.len() {
-        if b[j] != b'$' || j + 1 >= b.len() {
-            j += 1;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        if bytes[pos] != b'$' || pos + 1 >= bytes.len() {
+            pos += 1;
             continue;
         }
-        out.push_str(&s[copied..j]);
-        let t = j + 1;
-        let (name, w): (Option<&str>, usize) = if b[t] == b'{' {
-            if b.len() > t + 2 && is_special(b[t + 1]) && b[t + 2] == b'}' {
-                (Some(&s[t + 1..t + 2]), 3)
+        out.push_str(&s[copied..pos]);
+        let at = pos + 1;
+        let (name, width): (Option<&str>, usize) = if bytes[at] == b'{' {
+            if bytes.len() > at + 2 && is_special(bytes[at + 1]) && bytes[at + 2] == b'}' {
+                (Some(&s[at + 1..at + 2]), 3)
             } else {
                 let close = match next_close {
-                    Some(Some(c)) if c > t => Some(c),
+                    Some(Some(found)) if found > at => Some(found),
                     Some(None) => None,
                     _ => {
-                        let c = s[t + 1..].find('}').map(|k| t + 1 + k);
-                        next_close = Some(c);
-                        c
+                        let found = s[at + 1..].find('}').map(|k| at + 1 + k);
+                        next_close = Some(found);
+                        found
                     }
                 };
                 match close {
-                    Some(c) if c == t + 1 => (None, 2),
-                    Some(c) => (Some(&s[t + 1..c]), c - t + 1),
+                    Some(end) if end == at + 1 => (None, 2),
+                    Some(end) => (Some(&s[at + 1..end]), end - at + 1),
                     None => (None, 1),
                 }
             }
-        } else if is_special(b[t]) {
-            (Some(&s[t..=t]), 1)
+        } else if is_special(bytes[at]) {
+            (Some(&s[at..=at]), 1)
         } else {
-            let n = b[t..].iter().take_while(|c| is_alnum(**c)).count();
-            if n == 0 {
+            let len = bytes[at..].iter().take_while(|c| is_alnum(**c)).count();
+            if len == 0 {
                 (None, 0)
             } else {
-                (Some(&s[t..t + n]), n)
+                (Some(&s[at..at + len]), len)
             }
         };
         match name {
-            Some(n) => out.push_str(&mapping(n)),
-            None if w == 0 => out.push('$'),
+            Some(key) => out.push_str(&mapping(key)),
+            None if width == 0 => out.push('$'),
             None => {}
         }
-        j = t + w;
-        copied = j;
+        pos = at + width;
+        copied = pos;
     }
     out.push_str(&s[copied..]);
 }

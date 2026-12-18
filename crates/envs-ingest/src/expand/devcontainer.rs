@@ -95,8 +95,8 @@ fn resolve(
     report: &mut Report,
 ) -> Result<Zeroizing<String>, FindingCode> {
     let mut out = Zeroizing::new(String::with_capacity(value.len()));
-    let mut close: Option<Option<usize>> = None;
-    let mut stop: Option<Option<usize>> = None;
+    let mut close = Ahead::Unknown;
+    let mut stop = Ahead::Unknown;
     let mut copied = 0;
     let mut i = 0;
     while let Some(off) = value[i..].find("${") {
@@ -147,18 +147,20 @@ fn resolve(
 }
 
 /// The next position at or after `from` where `want` holds, cached while it lies ahead.
-fn next(
-    cache: &mut Option<Option<usize>>,
-    s: &str,
-    from: usize,
-    want: fn(char) -> bool,
-) -> Option<usize> {
+#[derive(Clone, Copy)]
+enum Ahead {
+    Unknown,
+    At(usize),
+    Never,
+}
+
+fn next(cache: &mut Ahead, s: &str, from: usize, want: fn(char) -> bool) -> Option<usize> {
     match *cache {
-        Some(Some(p)) if p >= from => Some(p),
-        Some(None) => None,
+        Ahead::At(p) if p >= from => Some(p),
+        Ahead::Never => None,
         _ => {
             let p = s[from..].find(want).map(|k| from + k);
-            *cache = Some(p);
+            *cache = p.map_or(Ahead::Never, Ahead::At);
             p
         }
     }
@@ -193,13 +195,14 @@ fn host_variable(
             };
             match ctx.env.get(&name) {
                 Some(v) => v,
-                None => match args.get(1) {
-                    Some(default) => text(default),
-                    None => {
+                None => {
+                    if let Some(default) = args.get(1) {
+                        text(default)
+                    } else {
                         report.codes.push(FindingCode::UnsetVariable);
                         text("")
                     }
-                },
+                }
             }
         }
         "localWorkspaceFolder" => local.map_or_else(|| unresolved(whole, report), text),
