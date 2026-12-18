@@ -1,0 +1,10 @@
+{
+ "stage": "devcontainer",
+ "dialect": "devcontainer-json",
+ "inputs": ["{\"containerEnv\": {\"A\": \"${devcontainerId}\"}}"],
+ "env": {},
+ "host": {"localWorkspaceFolder": "/work/app", "containerWorkspaceFolder": "/workspaces/app"},
+ "units": [[["A", "${devcontainerId}", "containerEnv"]]],
+ "findings": [[0, 0, 1, "unresolved-variable"]],
+ "verified": "devcontainers-cli@v0.93.0"
+}

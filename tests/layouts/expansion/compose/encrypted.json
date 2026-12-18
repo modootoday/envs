@@ -1,0 +1,9 @@
+{
+ "stage": "compose",
+ "dialect": "compose",
+ "inputs": ["A=encrypted:BASE64DATA\n"],
+ "env": {},
+ "units": [[["A", "encrypted:BASE64DATA"]]],
+ "findings": [[0, 0, 1, "encrypted-value"]],
+ "verified": "compose-go@v2.18.0"
+}

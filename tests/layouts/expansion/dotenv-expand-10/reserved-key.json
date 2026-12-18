@@ -1,0 +1,8 @@
+{
+ "stage": "dotenv-expand-10",
+ "dialect": "dotenv16",
+ "inputs": ["constructor=1\n"],
+ "env": {},
+ "error": [0, 0, 1, "reserved-name"],
+ "reference": "dotenv-expand@10.0.0: reference reads other values; envs refuses"
+}

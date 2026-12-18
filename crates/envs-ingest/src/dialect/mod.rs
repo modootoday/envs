@@ -2,7 +2,7 @@
 
 mod compose;
 mod compose_raw;
-mod compose_template;
+pub(crate) mod compose_template;
 pub(crate) mod devcontainer;
 mod direnv;
 mod dotenv16;

@@ -1,0 +1,9 @@
+{
+ "stage": "none",
+ "dialect": "systemd",
+ "inputs": ["B=a\\\n$A\n"],
+ "env": {},
+ "units": [[["B", "a$A"]]],
+ "findings": [],
+ "derived": "no expansion: values as the dialect read them"
+}

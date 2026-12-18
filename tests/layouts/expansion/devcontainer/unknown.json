@@ -1,0 +1,10 @@
+{
+ "stage": "devcontainer",
+ "dialect": "devcontainer-json",
+ "inputs": ["{\"containerEnv\": {\"A\": \"${foo}${localEnv:H}\"}}"],
+ "env": {"H": "h"},
+ "host": {"localWorkspaceFolder": "/work/app", "containerWorkspaceFolder": "/workspaces/app", "devcontainerId": "0lmrsub9s2fk6f6ccnghbpj90et0ggel5j0q1i5n01q9t7fiimj8"},
+ "units": [[["A", "${foo}h", "containerEnv"]]],
+ "findings": [[0, 0, 1, "unresolved-variable"]],
+ "verified": "devcontainers-cli@v0.93.0"
+}

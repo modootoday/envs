@@ -1,0 +1,9 @@
+{
+ "stage": "compose",
+ "dialect": "compose",
+ "inputs": ["A=file\nB=${A:-d}\n"],
+ "env": {"A": ""},
+ "units": [[["A", "file"], ["B", "d"]]],
+ "findings": [],
+ "verified": "compose-go@v2.18.0"
+}

@@ -1,0 +1,9 @@
+{
+ "stage": "direnv",
+ "dialect": "direnv-dotenv",
+ "inputs": ["B=${A=b}\n"],
+ "env": {"A": "x"},
+ "units": [[["B", ""]]],
+ "findings": [[0, 0, 1, "unset-variable"]],
+ "verified": "direnv@v2.38.2"
+}

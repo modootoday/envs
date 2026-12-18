@@ -1,0 +1,9 @@
+{
+ "stage": "compose",
+ "dialect": "compose",
+ "inputs": ["A=1\nB=${A:+alt}\n"],
+ "env": {},
+ "units": [[["A", "1"], ["B", "alt"]]],
+ "findings": [],
+ "verified": "compose-go@v2.18.0"
+}

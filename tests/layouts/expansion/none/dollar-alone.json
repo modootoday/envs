@@ -1,0 +1,9 @@
+{
+ "stage": "none",
+ "dialect": "dotenv16",
+ "inputs": ["B=$\n"],
+ "env": {},
+ "units": [[["B", "$"]]],
+ "findings": [],
+ "derived": "no expansion: values as the dialect read them"
+}

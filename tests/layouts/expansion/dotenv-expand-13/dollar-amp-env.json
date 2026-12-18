@@ -1,0 +1,8 @@
+{
+ "stage": "dotenv-expand-13",
+ "dialect": "dotenv16",
+ "inputs": ["X=${Y}\n"],
+ "env": {"Y": "$&"},
+ "error": [0, 0, 1, "expansion-limit"],
+ "verified": "dotenv-expand@13.0.0 dotenv-expand@12.0.2"
+}

@@ -2,6 +2,9 @@
 //! environment. compose-go substitutes while it parses, so a `$` no environment can
 //! substitute fails the whole file. The text after an operator is read only in some
 //! environments, so an error there is not certain; required variables pass.
+//! `substitute` applies the same walk with values, for the compose expansion stage.
+
+use zeroize::Zeroizing;
 
 /// How the templates of one value read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +124,109 @@ fn braced(s: &str, from: usize, line: &mut Line) -> Option<usize> {
         }
     }
     (s.as_bytes().get(e) == Some(&b'}')).then_some(e + 1)
+}
+
+/// Why a substitution failed, as compose-go reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// `InvalidTemplateError`.
+    Invalid,
+    /// `MissingRequiredError` from `?` or `:?`.
+    Required,
+    /// Operators nested deeper than envs follows.
+    Deep,
+}
+
+/// The variables a substitution reads, and where it reports a variable that is not set.
+pub(crate) trait Mapping {
+    fn get(&mut self, name: &str) -> Option<Zeroizing<String>>;
+    /// The reference warns and substitutes empty text.
+    fn unset(&mut self);
+}
+
+/// `template.Substitute`: the walk of `check`, now with values. The text after the first
+/// closing brace of a match is read as the outer walk reads it, so only defaults recurse.
+pub(crate) fn substitute(s: &str, m: &mut dyn Mapping) -> Result<Zeroizing<String>, Failure> {
+    substitute_at(s, m, 0)
+}
+
+fn substitute_at(s: &str, m: &mut dyn Mapping, depth: usize) -> Result<Zeroizing<String>, Failure> {
+    if depth > DEPTH {
+        return Err(Failure::Deep);
+    }
+    let mut out = Zeroizing::new(String::with_capacity(s.len()));
+    let mut line = Line::default();
+    let mut copied = 0;
+    let mut i = 0;
+    while let Some(off) = s[i..].find('$') {
+        let at = i + off;
+        let after = at + 1;
+        let value = match s[after..].chars().next() {
+            Some('$') => {
+                i = after + 1;
+                Zeroizing::new("$".to_owned())
+            }
+            Some(c) if name_start(c) => {
+                i = after + name_len(&s[after..]);
+                lookup(m, &s[after..i])
+            }
+            Some('{') => {
+                let end = braced(s, after + 1, &mut line).ok_or(Failure::Invalid)?;
+                let found = &s[at..end];
+                let head = first_closing(found).map_or(found, |ci| &found[..=ci]);
+                let inner = &head[2..head.len() - 1];
+                let name = name_len(inner);
+                let op = op_len(&inner.as_bytes()[name..]);
+                if op > 0 {
+                    i = at + head.len();
+                    apply(&inner[..name], &inner[name..name + op], &inner[name + op..], m, depth)?
+                } else {
+                    i = end;
+                    lookup(m, &inner[..name])
+                }
+            }
+            _ => {
+                i = after;
+                continue;
+            }
+        };
+        out.push_str(&s[copied..at]);
+        out.push_str(&value);
+        copied = i;
+    }
+    out.push_str(&s[copied..]);
+    Ok(out)
+}
+
+fn lookup(m: &mut dyn Mapping, name: &str) -> Zeroizing<String> {
+    m.get(name).unwrap_or_else(|| {
+        m.unset();
+        Zeroizing::new(String::new())
+    })
+}
+
+/// The substitution functions of template.go for one operator.
+fn apply(
+    name: &str,
+    op: &str,
+    rest: &str,
+    m: &mut dyn Mapping,
+    depth: usize,
+) -> Result<Zeroizing<String>, Failure> {
+    let value = m.get(name);
+    let set = value.is_some();
+    let full = value.as_ref().is_some_and(|v| !v.is_empty());
+    let empty = || Zeroizing::new(String::new());
+    match op {
+        ":-" | "-" if (op == ":-" && !full) || !set => substitute_at(rest, m, depth + 1),
+        ":+" | "+" if (op == ":+" && full) || (op == "+" && set) => substitute_at(rest, m, depth + 1),
+        ":+" | "+" => Ok(value.unwrap_or_else(empty)),
+        ":?" | "?" if (op == ":?" && !full) || !set => {
+            substitute_at(rest, m, depth + 1)?;
+            Err(Failure::Required)
+        }
+        _ => Ok(value.unwrap_or_else(empty)),
+    }
 }
 
 /// `getFirstBraceClosingIndex`, which skips the byte after each opening brace.
