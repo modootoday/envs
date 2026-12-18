@@ -146,3 +146,9 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   `unset-variable`, `required-variable`, `command-substitution`, `encrypted-value`,
   `container-variable`, `unresolved-variable`, `cyclic-reference`, `expansion-limit`,
   `reserved-name`. The conformance cases are checked against each reference at its pin.
+- `tools/layouts/differential` and the `layouts-differential` workflow: on pull requests
+  that touch `envs-ingest` or the corpus, GitHub Actions holds every reference-verified case
+  in `tests/layouts` against the pinned references, regenerates the Node.js-read dialects,
+  and fuzzes each dialect, edit and expansion stage against them (5000 inputs per target,
+  seeded by the pull request). The probe is the unpublished example
+  `envs-ingest/examples/layouts-probe.rs`; no published API changes.
