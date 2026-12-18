@@ -2,7 +2,7 @@
 //! every backslash-dollar, which becomes a dollar, and each piece goes through Go `os.Expand`.
 //! A name is looked up in the keys read so far, then in the environment, where an empty
 //! value takes the `:-` default. Each `dotenv` call exports every key, which later calls see,
-//! and sets PWD to the directory of its file (internal/cmd/cmd_dotenv.go).
+//! and sets PWD to the directory of its file (`internal/cmd/cmd_dotenv.go`).
 
 use std::collections::HashMap;
 
