@@ -1,0 +1,10 @@
+{
+ "stage": "direnv",
+ "dialect": "direnv-dotenv",
+ "inputs": ["A=$PWD/bin\n", "B=${PWD}\n"],
+ "env": {"PWD": "/caller"},
+ "host": {"unitDirectories": ["/work/app", "/work/app/sub"]},
+ "units": [[["A", "/work/app/bin"]], [["B", "/work/app/sub"]]],
+ "findings": [],
+ "derived": "direnv v2.38.2 internal/cmd/cmd_dotenv.go: PWD is set to the directory of the file before dotenv.Parse"
+}

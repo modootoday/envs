@@ -14,9 +14,11 @@ mod work;
 use std::collections::HashSet;
 use std::fmt;
 
+use work::Work;
+
 use zeroize::Zeroizing;
 
-use crate::cst::{Document, Entry};
+use crate::cst::{Document, Entry, QuoteStyle};
 use crate::finding::FindingCode;
 
 /// An expansion stage, named by a profile.
@@ -51,15 +53,28 @@ where
     }
 }
 
-/// What the Dev Containers CLI knows about the host and the container besides the environment.
-/// A variable whose value is missing here stays literal, with a finding.
+/// What a tool knows besides the environment: the host and container folders and the
+/// container id for the Dev Containers CLI, and the directory of each unit for direnv. A
+/// variable whose value is missing here is reported. Build one from Default and set fields.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HostContext {
     pub local_workspace_folder: Option<String>,
     pub container_workspace_folder: Option<String>,
     pub devcontainer_id: Option<String>,
     /// The CLI lower-cases variable names on Windows; the lookup must then ignore case.
     pub windows: bool,
+    /// The absolute directory of each unit's file, by unit index. direnv sets PWD to it
+    /// before it reads the file.
+    pub unit_directories: Vec<String>,
+}
+
+impl HostContext {
+    /// An empty context, the same as Default.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
 }
 
 /// A point a stage reported, located by unit, entry and line; it never carries text.
@@ -177,6 +192,8 @@ impl Expansion {
         if self != Self::None {
             flag_literals(units, &mut out);
         }
+        let input = units.iter().flatten().map(|e| e.value().len()).sum();
+        let mut work = Work::new(input);
         match self {
             Self::None => {
                 for (u, unit) in units.iter().enumerate() {
@@ -185,10 +202,10 @@ impl Expansion {
                     }
                 }
             }
-            Self::DotenvExpand10 => dotenv_expand10::run(units, env, &mut out)?,
-            Self::DotenvExpand13 => dotenv_expand13::run(units, env, &mut out)?,
-            Self::Compose => compose::run(units, env, &mut out)?,
-            Self::Direnv => direnv::run(units, env, &mut out),
+            Self::DotenvExpand10 => dotenv_expand10::run(units, env, &mut work, &mut out)?,
+            Self::DotenvExpand13 => dotenv_expand13::run(units, env, &mut work, &mut out)?,
+            Self::Compose => compose::run(units, env, &mut work, &mut out)?,
+            Self::Direnv => direnv::run(units, env, host, &mut work, &mut out)?,
             Self::Devcontainer => devcontainer::run(units, env, host, &mut out)?,
         }
         Ok(Expanded {
@@ -216,12 +233,14 @@ impl Expansion {
 }
 
 /// Command substitution and encrypted values are never evaluated; their text stays literal.
+/// The check is lexical: a single-quoted value, and a $( after a backslash or another $, are
+/// not reported.
 fn flag_literals(units: &[Vec<&Entry>], out: &mut Out) {
     for (u, unit) in units.iter().enumerate() {
         for (i, entry) in unit.iter().enumerate() {
             let value = entry.value();
             let at = Site::of(u, i, entry);
-            if value.contains("$(") || value.contains('`') {
+            if entry.quote() != QuoteStyle::Single && looks_like_command(value) {
                 out.find(at, FindingCode::CommandSubstitution);
             }
             if value.starts_with("encrypted:") {
@@ -229,6 +248,25 @@ fn flag_literals(units: &[Vec<&Entry>], out: &mut Out) {
             }
         }
     }
+}
+
+fn looks_like_command(value: &str) -> bool {
+    let b = value.as_bytes();
+    let opens = (0..b.len().saturating_sub(1))
+        .any(|k| b[k] == b'$' && b[k + 1] == b'(' && (k == 0 || !matches!(b[k - 1], b'\\' | b'$')));
+    opens || value.contains('`')
+}
+
+/// Appends to a secret buffer. Growing moves the text to a new buffer and zeroes the old one,
+/// where String growth would leave the old allocation as it was.
+pub(crate) fn push(buf: &mut Zeroizing<String>, text: &str) {
+    let need = buf.len() + text.len();
+    if need > buf.capacity() {
+        let mut grown = Zeroizing::new(String::with_capacity(need.max(buf.capacity() * 2)));
+        grown.push_str(buf);
+        *buf = grown;
+    }
+    buf.push_str(text);
 }
 
 /// Where a stage is: the entry it reads.

@@ -7,6 +7,8 @@ use zeroize::Zeroizing;
 
 use crate::cst::Entry;
 
+use super::push;
+
 /// The members of `Object.prototype` in Node.js 22; reading one that is not an own property
 /// gives a function or an object, which the references then mishandle.
 const INHERITED: [&str; 12] = [
@@ -78,7 +80,7 @@ pub(super) fn replace_first(
     let at = haystack.find(needle)?;
     let end = at + needle.len();
     let mut out = Zeroizing::new(String::with_capacity(haystack.len() + replacement.len()));
-    out.push_str(&haystack[..at]);
+    push(&mut out, &haystack[..at]);
     let r = replacement.as_bytes();
     let mut copied = 0;
     let mut i = 0;
@@ -97,19 +99,28 @@ pub(super) fn replace_first(
                 continue;
             }
         };
-        out.push_str(&replacement[copied..i]);
-        out.push_str(insert);
+        push(&mut out, &replacement[copied..i]);
+        push(&mut out, insert);
         i += 2;
         copied = i;
     }
-    out.push_str(&replacement[copied..]);
-    out.push_str(&haystack[end..]);
+    push(&mut out, &replacement[copied..]);
+    push(&mut out, &haystack[end..]);
     Some(out)
 }
 
 /// `value.replace(/\\\$/g, '$')`.
 pub(super) fn resolve_escapes(value: &str) -> Zeroizing<String> {
-    Zeroizing::new(value.replace("\\$", "$"))
+    let mut out = Zeroizing::new(String::with_capacity(value.len()));
+    let mut pieces = value.split("\\$");
+    if let Some(first) = pieces.next() {
+        out.push_str(first);
+    }
+    for piece in pieces {
+        out.push('$');
+        out.push_str(piece);
+    }
+    out
 }
 
 #[cfg(test)]

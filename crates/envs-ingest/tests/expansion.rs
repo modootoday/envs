@@ -22,12 +22,15 @@ fn host(case: &Json) -> HostContext {
     let Some(h) = case.get("host") else {
         return HostContext::default();
     };
-    HostContext {
-        local_workspace_folder: text(h.get("localWorkspaceFolder")),
-        container_workspace_folder: text(h.get("containerWorkspaceFolder")),
-        devcontainer_id: text(h.get("devcontainerId")),
-        windows: h.get("windows").is_some_and(Json::bool),
+    let mut out = HostContext::new();
+    out.local_workspace_folder = text(h.get("localWorkspaceFolder"));
+    out.container_workspace_folder = text(h.get("containerWorkspaceFolder"));
+    out.devcontainer_id = text(h.get("devcontainerId"));
+    out.windows = h.get("windows").is_some_and(Json::bool);
+    if let Some(dirs) = h.get("unitDirectories") {
+        out.unit_directories = dirs.arr().iter().map(|d| d.str().to_owned()).collect();
     }
+    out
 }
 
 fn env(case: &Json) -> HashMap<String, String> {
@@ -143,7 +146,11 @@ fn run_cases(stage: Expansion) -> usize {
     let mut names: Vec<String> = fs::read_dir(&dir)
         .expect("corpus directory")
         .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".json"))
+        .filter(|n| {
+            std::path::Path::new(n)
+                .extension()
+                .is_some_and(|e| e == "json")
+        })
         .collect();
     names.sort();
     let mut problems = Vec::new();
@@ -318,4 +325,74 @@ fn pathological_values_expand_in_linear_time() {
         }
     }
     println!("{}", report.join("\n"));
+}
+
+fn refusal(stage: Expansion, dialect: Dialect, inputs: &[&str]) -> Option<FindingCode> {
+    let docs: Vec<Document> = inputs
+        .iter()
+        .map(|i| dialect.parse(i.as_bytes()).expect("parse"))
+        .collect();
+    let refs: Vec<&Document> = docs.iter().collect();
+    let none = |_: &str| None;
+    let started = Instant::now();
+    let result = stage.expand_documents(&refs, &none, &HostContext::new());
+    let took = started.elapsed();
+    assert!(took < BOUND, "{stage:?} took {took:?}");
+    result.err().map(|e| e.0.code)
+}
+
+/// Each unit reads what earlier units wrote; that output must not raise the budget.
+#[test]
+fn budget_spans_units() {
+    let a = format!("A={}\n", "x".repeat(1000));
+    let refs = |from: &str, to: &str| format!("{to}={}\n", format!("${from}").repeat(16));
+    let (b, c, d) = (refs("A", "B"), refs("B", "C"), refs("C", "D"));
+    let units = [a.as_str(), b.as_str(), c.as_str(), d.as_str()];
+    for stage in [Expansion::DotenvExpand13, Expansion::DotenvExpand10] {
+        assert_eq!(
+            refusal(stage, Dialect::Dotenv16, &units),
+            Some(FindingCode::ExpansionLimit),
+            "{stage:?}"
+        );
+    }
+}
+
+/// Ten keys, each ten copies of the one before, would reach 10^11 bytes.
+#[test]
+fn key_chains_are_bounded() {
+    let mut text = String::from("K0=aaaaaaaaaa\n");
+    for k in 1..10 {
+        let line = format!("K{k}={}\n", format!("${{K{}}}", k - 1).repeat(10));
+        text.push_str(&line);
+    }
+    for (stage, dialect) in [
+        (Expansion::Compose, Dialect::Compose),
+        (Expansion::Direnv, Dialect::DirenvDotenv),
+        (Expansion::DotenvExpand13, Dialect::Dotenv16),
+        (Expansion::DotenvExpand10, Dialect::Dotenv16),
+    ] {
+        assert_eq!(
+            refusal(stage, dialect, &[&text]),
+            Some(FindingCode::ExpansionLimit),
+            "{stage:?}"
+        );
+    }
+}
+
+#[test]
+fn single_quotes_and_escapes_are_not_command_substitution() {
+    let doc = Dialect::Dotenv16
+        .parse(b"A='$(id)'\nB=\\$(id)\nC=$$(id)\nD=x$(id)\n")
+        .expect("parse");
+    let none = |_: &str| None;
+    let x = Expansion::DotenvExpand13
+        .expand_documents(&[&doc], &none, &HostContext::new())
+        .expect("expand");
+    let flagged: Vec<usize> = x
+        .findings()
+        .iter()
+        .filter(|f| f.code == FindingCode::CommandSubstitution)
+        .map(|f| f.entry)
+        .collect();
+    assert_eq!(flagged, [3]);
 }

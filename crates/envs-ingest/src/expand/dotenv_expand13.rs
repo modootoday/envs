@@ -21,30 +21,27 @@ type Env = HashMap<String, Zeroizing<String>>;
 pub(super) fn run(
     units: &[Vec<&Entry>],
     env: &dyn Lookup,
+    work: &mut Work,
     out: &mut Out,
 ) -> Result<(), ExpansionError> {
     let mut written: Env = HashMap::new();
     for (u, unit) in units.iter().enumerate() {
         let object = Object::new(unit);
-        let mut work = Work::new(unit.iter().map(|e| e.value().len()).sum());
         let mut running: Env = HashMap::new();
         for &(key, i) in &object.order {
             let at = Site::of(u, i, unit[i]);
             if js::inherited(key) {
                 return Err(at.refuse(FindingCode::ReservedName));
             }
-            let process = |name: &str| written.get(name).cloned().or_else(|| env.get(name));
             let file_value = unit[i].value();
-            let value = match process(key) {
-                Some(p) if !p.is_empty() && *p != **file_value => {
-                    work.grant(key, p.len());
-                    p
-                }
+            let value = match process(&written, env, work, key) {
+                Some(p) if !p.is_empty() && *p != **file_value => p,
                 _ => {
                     let mut stage = Stage {
-                        process: &process,
+                        written: &written,
+                        env,
                         running: &running,
-                        work: &mut work,
+                        work: &mut *work,
                         at,
                         out: &mut *out,
                     };
@@ -64,8 +61,22 @@ pub(super) fn run(
     Ok(())
 }
 
+/// The process environment: what earlier units wrote, then the caller's environment.
+fn process(
+    written: &Env,
+    env: &dyn Lookup,
+    work: &mut Work,
+    name: &str,
+) -> Option<Zeroizing<String>> {
+    written
+        .get(name)
+        .cloned()
+        .or_else(|| work.caller(env, name))
+}
+
 struct Stage<'a> {
-    process: &'a dyn Fn(&str) -> Option<Zeroizing<String>>,
+    written: &'a Env,
+    env: &'a dyn Lookup,
     running: &'a Env,
     work: &'a mut Work,
     at: Site,
@@ -84,8 +95,7 @@ impl Stage<'_> {
         if js::inherited(key) {
             return Err(self.at.refuse(FindingCode::ReservedName));
         }
-        if let Some(v) = (self.process)(key) {
-            self.work.grant(key, v.len());
+        if let Some(v) = process(self.written, self.env, self.work, key) {
             return Ok(Some(v));
         }
         Ok(self.running.get(key).cloned())

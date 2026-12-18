@@ -6,6 +6,8 @@
 
 use zeroize::Zeroizing;
 
+use crate::expand::push;
+
 /// How the templates of one value read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Template {
@@ -196,11 +198,11 @@ fn substitute_at(s: &str, m: &mut dyn Mapping, depth: usize) -> Result<Zeroizing
                 continue;
             }
         };
-        out.push_str(&s[copied..at]);
-        out.push_str(&value);
+        push(&mut out, &s[copied..at]);
+        push(&mut out, &value);
         copied = i;
     }
-    out.push_str(&s[copied..]);
+    push(&mut out, &s[copied..]);
     Ok(out)
 }
 

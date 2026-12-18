@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 use crate::cst::Entry;
 use crate::finding::FindingCode;
 
-use super::{ExpansionError, HostContext, Lookup, Out, Site};
+use super::{ExpansionError, HostContext, Lookup, Out, Site, push};
 
 /// The variables the CLI knows; any other `${...}` stays as written.
 const KNOWN: [&str; 8] = [
@@ -110,7 +110,7 @@ fn resolve(
             i = at + 1;
             continue;
         };
-        out.push_str(&value[copied..at]);
+        push(&mut out, &value[copied..at]);
         let whole = &value[at..=c];
         let inner = &value[body..c];
         let mut parts = inner.split(':');
@@ -138,11 +138,11 @@ fn resolve(
             }
             Pass::Id | Pass::Container => Zeroizing::new(whole.to_owned()),
         };
-        out.push_str(&replaced);
+        push(&mut out, &replaced);
         i = c + 1;
         copied = i;
     }
-    out.push_str(&value[copied..]);
+    push(&mut out, &value[copied..]);
     Ok(out)
 }
 

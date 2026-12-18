@@ -1,0 +1,10 @@
+{
+ "stage": "direnv",
+ "dialect": "direnv-dotenv",
+ "inputs": ["PWD=/x\nA=$PWD\n"],
+ "env": {},
+ "host": {"unitDirectories": ["/work/app"]},
+ "units": [[["PWD", "/x"], ["A", "/x"]]],
+ "findings": [],
+ "derived": "direnv v2.38.2 internal/cmd/cmd_dotenv.go: PWD is set to the directory of the file before dotenv.Parse; a key the file sets is read first"
+}

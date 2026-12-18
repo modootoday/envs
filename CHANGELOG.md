@@ -132,7 +132,9 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   substitution is never run and `encrypted:` values are never decrypted: both stay literal
   and are reported. Every unresolved or refused point is a finding by unit, entry, line and
   code, never by text. A compose required variable that is missing, a reference cycle that
-  never stops, and work past a bound linear in the input are refused. New finding codes:
+  never stops, and work past a bound linear in the input, shared by all units of a call, are
+  refused. `HostContext` gives the host folders, the container id and, for direnv, the
+  directory each file is read from (`PWD`). New finding codes:
   `unset-variable`, `required-variable`, `command-substitution`, `encrypted-value`,
   `container-variable`, `unresolved-variable`, `cyclic-reference`, `expansion-limit`,
   `reserved-name`. The conformance cases are checked against each reference at its pin.

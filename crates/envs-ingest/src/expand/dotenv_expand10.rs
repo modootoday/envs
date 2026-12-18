@@ -23,12 +23,12 @@ type Env = HashMap<String, Zeroizing<String>>;
 pub(super) fn run(
     units: &[Vec<&Entry>],
     env: &dyn Lookup,
+    work: &mut Work,
     out: &mut Out,
 ) -> Result<(), ExpansionError> {
     let mut written: Env = HashMap::new();
     for (u, unit) in units.iter().enumerate() {
         let object = Object::new(unit);
-        let mut work = Work::new(unit.iter().map(|e| e.value().len()).sum());
         let mut parsed: Env = HashMap::new();
         for &(key, i) in &object.order {
             if js::inherited(key) {
@@ -38,18 +38,13 @@ pub(super) fn run(
         }
         for &(key, i) in &object.order {
             let at = Site::of(u, i, unit[i]);
-            let environment = |name: &str| written.get(name).cloned().or_else(|| env.get(name));
-            let start = match environment(key) {
-                Some(v) => {
-                    work.grant(key, v.len());
-                    v
-                }
-                None => parsed[key].clone(),
-            };
+            let start =
+                environment(&written, env, work, key).unwrap_or_else(|| parsed[key].clone());
             let mut stage = Stage {
-                environment: &environment,
+                written: &written,
+                env,
                 parsed: &parsed,
-                work: &mut work,
+                work: &mut *work,
                 at,
                 out: &mut *out,
             };
@@ -64,8 +59,22 @@ pub(super) fn run(
     Ok(())
 }
 
+/// process.env: what earlier units wrote, then the caller's environment.
+fn environment(
+    written: &Env,
+    env: &dyn Lookup,
+    work: &mut Work,
+    name: &str,
+) -> Option<Zeroizing<String>> {
+    written
+        .get(name)
+        .cloned()
+        .or_else(|| work.caller(env, name))
+}
+
 struct Stage<'a> {
-    environment: &'a dyn Fn(&str) -> Option<Zeroizing<String>>,
+    written: &'a Env,
+    env: &'a dyn Lookup,
     parsed: &'a Env,
     work: &'a mut Work,
     at: Site,
@@ -96,14 +105,14 @@ impl Stage<'_> {
             if js::inherited(name) {
                 return Err(self.at.refuse(FindingCode::ReservedName));
             }
-            let from_env = (self.environment)(name).filter(|v| !v.is_empty());
+            let from_env =
+                environment(self.written, self.env, self.work, name).filter(|v| !v.is_empty());
             let default = g
                 .default
                 .clone()
                 .map(|d| &value[d])
                 .filter(|d| !d.is_empty());
             let replacement = if let Some(v) = from_env {
-                self.work.grant(name, v.len());
                 v
             } else if let Some(d) = default {
                 Zeroizing::new(d.to_owned())

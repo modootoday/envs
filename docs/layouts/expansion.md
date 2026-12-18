@@ -7,16 +7,23 @@ returns new values, and the document still prints back byte for byte.
 
 The caller supplies the environment the stage reads, as a lookup function. envs never reads its
 own process environment inside the library. envs never runs command substitution (`$(...)` or
-backticks, which dotenvx evaluates) and never decrypts `encrypted:` values. Such a value is kept as literal text, and the stage records `command-substitution` or
-`encrypted-value` for it.
+backticks, which dotenvx evaluates) and never decrypts `encrypted:` values. Such a value is
+kept as literal text, and the stage records `command-substitution` or `encrypted-value` for
+it. The `command-substitution` check is lexical: it reports a `$(` or a backtick in a value
+that is not single-quoted, except a `$(` right after a backslash or another `$`.
 
 Every point a stage cannot resolve, and every reason it refuses, is reported as a finding with
 a unit, an entry index, a line and a code. No finding, error or Debug output holds a value.
-Values stay in zeroizing buffers.
+Values stay in zeroizing buffers; a buffer that grows is copied into a new one and the old one
+is zeroed.
 
 The conformance cases are in `tests/layouts/expansion/<stage>/`. Their expected values were
 produced by envs and compared with the reference at its pinned version, run by a harness; a case
-carries `verified` with the reference tag when they agree.
+carries `verified` with the reference tag when they agree. For a case that envs refuses,
+`verified` means only that the reference fails on it too (it throws, reports an error or does
+not stop); the refusal code is envs' own. Findings are envs' own in every case: the references
+report nothing comparable. A case marked `derived` was written from the source cited for it,
+and a case marked `reference` is one where envs refuses and the reference reads values.
 
 ## Units
 
@@ -26,10 +33,14 @@ configuration for the Dev Containers CLI. State the reference carries from one c
 next is carried:
 
 - dotenv-expand writes every key of a unit into the process environment, which later units
-  read. Next.js calls dotenv-expand once per file in this way.
+  read. Next.js calls dotenv-expand once per file in this way. On Windows Node.js reads
+  `process.env` without regard to case; envs compares names exactly, so a caller on Windows
+  should give names in one case.
 - compose-go shares the map of values read so far across the files of one `GetEnvFromFile`
   call.
 - direnv exports every key of a `dotenv` call, which later calls see in their environment.
+  Each call also sets `PWD` to the directory of its file (`internal/cmd/cmd_dotenv.go`), which
+  the caller gives as `HostContext::unit_directories`.
 
 `Expansion::expand_documents` makes one unit of each document, with its entries in file order.
 Which files form a unit, and which value wins across units, is the profile's choice.
@@ -148,6 +159,10 @@ direnv expands as it parses (`parse.go` L149-171, L186-237).
   not expanded.
 - An empty result with no default records `unset-variable`. Go keeps no environment name with
   `=` or NUL, so such a name reads as unset.
+- `direnv dotenv` sets `PWD` to the directory of the file before it parses
+  (`internal/cmd/cmd_dotenv.go`), so `$PWD` that the file does not set reads that directory,
+  taken from `HostContext::unit_directories`. When the caller gives no directory for the unit,
+  envs reads the caller's `PWD` and records `unresolved-variable`.
 
 ### `devcontainer`
 
@@ -181,17 +196,20 @@ reads it in a way envs does not follow:
 | ---- | ---- |
 | `required-variable` | compose: `?` or `:?` on a missing variable |
 | `invalid-template` | compose: a template no environment satisfies; devcontainer: `${localEnv}` or `${containerEnv}` with no name |
-| `expansion-limit` | dotenv-expand: the work passes a budget linear in the input (64 bytes per input byte plus 1 MiB), or a 10.x value passes 1000 steps. The references loop forever on inputs such as a replacement holding `$&`, or overflow the stack |
+| `expansion-limit` | dotenv-expand, compose, direnv: the work passes a budget linear in the input, 64 bytes per byte of the units' values and of each caller variable read (once per name), plus 1 MiB, shared by all units of one call; or a 10.x value passes 1000 steps. The references loop forever on inputs such as a replacement holding `$&`, overflow the stack, or grow a chain of keys each holding copies of the one before without end |
 | `reserved-name` | dotenv-expand: a key or a reference named after a member of `Object.prototype`, such as `constructor`, which the reference reads as a function or an object |
 | `unconfirmed` | compose: defaults nested deeper than envs follows |
 
-Every stage runs in time linear in its input; envs caches the next closing brace where a
-reference scans for one.
+The dotenv-expand, compose and direnv stages run in time linear in their input and the caller
+variables they read: past the budget they refuse. The devcontainer stage substitutes each value
+once and never rescans what it inserted, so its output is bounded by the input times the
+longest value it reads. envs caches the next closing brace where a reference scans for one.
 
 ## Verification
 
-The harness ran each reference at its pin on the corpus and on generated inputs (5000 per seed,
-two seeds per stage): dotenv 16.3.1 `parse` then dotenv-expand 10.0.0, 12.0.2 or 13.0.0 in a
+The harness ran each reference at its pin on the corpus and on generated inputs: 5000 per seed
+for two seeds for `dotenv-expand-13`, 500 for one seed for the other stages. It ran
+dotenv 16.3.1 `parse` then dotenv-expand 10.0.0, 12.0.2 or 13.0.0 in a
 Node.js 22 `vm` context with a timeout; compose-go v2.18.0 `GetEnvFromFile` and direnv v2.38.2
 `Parse` built with Go 1.26; and `variableSubstitution.ts` of the CLI v0.93.0 under Node.js type
 stripping, with its two imports (`ContainerError` and `URI.isUri`) replaced by stubs.
