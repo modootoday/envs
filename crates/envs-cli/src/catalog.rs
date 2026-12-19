@@ -1,5 +1,6 @@
 //! Shared catalog opening, non-secret local profile persistence, and set secret enumeration.
 
+use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{BufRead, Read as _, Write};
 use std::path::{Path, PathBuf};
@@ -7,12 +8,14 @@ use std::process::ExitCode;
 
 use envs_core::op::State;
 use envs_core::rules::valid_time;
+use envs_crypto::identity::Identity;
+use envs_crypto::kdf::{hkdf32, hmac_sha256};
 use envs_crypto::provider::IdentityKey;
 use envs_crypto::v5::{self, SetEpoch};
 use envs_crypto::{hex, random};
 use envs_store::ids::now;
-use envs_store::read::{aliases, open_version};
-use envs_store::{Keys, ReadError, Session, StoreError, TrustStore};
+use envs_store::read::{aliases, find, open_version};
+use envs_store::{Keys, PushLedger, ReadError, Session, StoreError, TrustStore, Unlock};
 use zeroize::Zeroizing;
 
 use crate::args::Env;
@@ -368,6 +371,32 @@ pub fn open_trust_store(env: &Env, err: &mut impl Write) -> Result<TrustStore, E
     })
 }
 
+/// Opens `$ENVS_STATE_DIR/push-ledger.sqlite`.
+pub fn open_push_ledger(env: &Env, err: &mut impl Write) -> Result<PushLedger, ExitCode> {
+    let state = state_dir_path(env, err)?;
+    PushLedger::open(&state.join("push-ledger.sqlite")).map_err(|e| report_store_error(err, &e))
+}
+
+/// Loads existing aliases for `name` inside `set_name`, returning an empty map when absent.
+pub fn load_secret_aliases(
+    session: &Session,
+    id: &Identity,
+    set_name: &str,
+    name: &str,
+    err: &mut impl Write,
+) -> Result<BTreeMap<String, u64>, ExitCode> {
+    match session.keys(Unlock::Identity(id)) {
+        Ok(access) => match find(session.state(), &access, set_name, name) {
+            Ok((_, sec)) => {
+                aliases(session.state(), &access, sec).map_err(|e| report_read_error(err, &e))
+            }
+            Err(ReadError::NoSuchSecret) => Ok(BTreeMap::new()),
+            Err(e) => Err(report_read_error(err, &e)),
+        },
+        Err(e) => Err(report_read_error(err, &e)),
+    }
+}
+
 /// Opens and verifies an existing v5 catalog using the trust store.
 pub fn open_session(path: &Path, env: &Env, err: &mut impl Write) -> Result<Session, ExitCode> {
     let trust = open_trust_store(env, err)?;
@@ -395,6 +424,10 @@ pub fn unlock_resolved_identity(
 /// One resolved active secret from a set: `(name, version_number, zeroized_value)`.
 pub type ResolvedSecret = (String, u64, Zeroizing<Vec<u8>>);
 
+/// One resolved active secret with its keyed push-ledger digest:
+/// `(name, version_number, zeroized_value, keyed_digest)`.
+pub type ResolvedSecretWithDigest = (String, u64, Zeroizing<Vec<u8>>, String);
+
 /// Enumerates all enabled, non-expired `current` secrets in `set_name`, verifying `name_mac`.
 ///
 /// # Errors
@@ -405,6 +438,23 @@ pub fn resolve_set_secrets(
     set_name: &str,
     at_time: &str,
 ) -> Result<Vec<ResolvedSecret>, ReadError> {
+    let with_digests = resolve_set_secrets_with_digests(session, keys, set_name, at_time)?;
+    Ok(with_digests
+        .into_iter()
+        .map(|(name, ver, val, _)| (name, ver, val))
+        .collect())
+}
+
+/// Enumerates active `current` secrets with immutable per-version keyed digests for `PushLedger`.
+///
+/// # Errors
+/// Returns [`ReadError`] if the set is missing, keys lack access, or decryption/MAC check fails.
+pub fn resolve_set_secrets_with_digests(
+    session: &Session,
+    keys: &Keys<'_>,
+    set_name: &str,
+    at_time: &str,
+) -> Result<Vec<ResolvedSecretWithDigest>, ReadError> {
     if !valid_time(at_time) {
         return Err(ReadError::Clock);
     }
@@ -438,10 +488,44 @@ pub fn resolve_set_secrets(
         if v5::name_mac(&dek, at, &payload.name) != secret.name_mac {
             return Err(ReadError::NameMismatch);
         }
-        entries.push((payload.name, number, payload.value));
+        let ver_dek = keys.dek(&set.id, ver.epoch)?;
+        let digest = keyed_version_digest(
+            ver_dek.expose(),
+            &state.catalog_id,
+            &set.id,
+            number,
+            &payload.name,
+            &payload.value,
+        );
+        entries.push((payload.name, number, payload.value, digest));
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(entries)
+}
+
+fn keyed_version_digest(
+    ver_dek: &[u8],
+    catalog_id: &[u8; 16],
+    set_id: &[u8; 16],
+    version: u64,
+    name: &str,
+    value: &[u8],
+) -> String {
+    let mac_key = hkdf32(ver_dek, b"envs:push-ledger-keyed-digest:v1");
+    let mut mac_input = Zeroizing::new(Vec::with_capacity(
+        16 + 16 + 8 + 8 + name.len() + 8 + value.len(),
+    ));
+    mac_input.extend_from_slice(catalog_id);
+    mac_input.extend_from_slice(set_id);
+    mac_input.extend_from_slice(&version.to_be_bytes());
+    let name_len = u64::try_from(name.len()).unwrap_or(u64::MAX);
+    mac_input.extend_from_slice(&name_len.to_be_bytes());
+    mac_input.extend_from_slice(name.as_bytes());
+    let val_len = u64::try_from(value.len()).unwrap_or(u64::MAX);
+    mac_input.extend_from_slice(&val_len.to_be_bytes());
+    mac_input.extend_from_slice(value);
+    let mac = hmac_sha256(mac_key.expose(), &mac_input);
+    format!("hmac-sha256:{}", hex::lower(&mac))
 }
 
 /// Prints a typed read error without ever leaking secret bytes.

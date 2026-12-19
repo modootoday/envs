@@ -106,10 +106,14 @@ impl LocalExportPlan {
             None => false,
         };
 
-        let Some(LuaValue::Array(raw_entries)) = root.get("entries") else {
-            return Err(SandboxError::LayoutError(
-                "local export plan requires `entries` array".to_owned(),
-            ));
+        let raw_entries = match root.get("entries") {
+            Some(LuaValue::Array(items)) => items.as_slice(),
+            Some(LuaValue::Map(m)) if m.is_empty() => &[],
+            _ => {
+                return Err(SandboxError::LayoutError(
+                    "local export plan requires `entries` array".to_owned(),
+                ));
+            }
         };
         if raw_entries.len() > MAX_EXPORT_ENTRIES {
             return Err(SandboxError::LayoutError(format!(

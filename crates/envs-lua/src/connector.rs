@@ -151,6 +151,7 @@ pub fn extract_pushed_metadata(value: &LuaValue) -> Result<ConnectorPushSummary,
                 )),
             })
             .collect::<Result<Vec<_>, _>>()?,
+        Some(LuaValue::Map(m)) if m.is_empty() => Vec::new(),
         None => Vec::new(),
         Some(_) => {
             return Err(SandboxError::Runtime(
@@ -159,10 +160,14 @@ pub fn extract_pushed_metadata(value: &LuaValue) -> Result<ConnectorPushSummary,
         }
     };
 
-    let Some(LuaValue::Array(raw_pushed)) = root.get("pushed") else {
-        return Err(SandboxError::Runtime(
-            "connector result requires `pushed` array".to_owned(),
-        ));
+    let raw_pushed = match root.get("pushed") {
+        Some(LuaValue::Array(items)) => items.as_slice(),
+        Some(LuaValue::Map(m)) if m.is_empty() => &[],
+        _ => {
+            return Err(SandboxError::Runtime(
+                "connector result requires `pushed` array".to_owned(),
+            ));
+        }
     };
     let mut seen_names = BTreeSet::new();
     let mut pushed = Vec::with_capacity(raw_pushed.len());

@@ -4,7 +4,9 @@ use std::process::ExitCode;
 use crate::keychain::Keychain;
 use crate::secret::TerminalPrompt;
 use crate::state::StateDir;
-use crate::{access, backup, doctor, identity, import, login, run_cmd, secret_ops};
+use crate::{
+    access, backup, doctor, identity, import, ingest_cmd, login, push_cmd, run_cmd, secret_ops,
+};
 
 const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
 Usage: envs [--version | --help]\n       \
@@ -19,6 +21,10 @@ envs set <name> [--set <set>] [--label <k=v>]... [--expires-at <rfc3339>] [commo
 envs get <name> [--set <set>] [--version <n>] [--raw] [common]\n       \
 envs history <name> [--set <set>] [common]\n       \
 envs rollback <name> --version <n> [--set <set>] [common]\n       \
+envs load (--from <file> [--dialect <name>] | --profile <name> [--dir <root>] [--target <name>]) [--set <set>] [--dry-run] [common]\n       \
+envs export [--format <fmt>] [--to <rel-path>] [--dir <root>] [--scope <scope>] [--set <set>] [--dry-run] [common]\n       \
+envs push <local|cloudflare-workers|github-actions> [--param <k=v>]... [--dir <root>] [--wrangler-env <name>] [--set <set>] [--dry-run] [common]\n       \
+envs status --target <target_id> [--scope <scope>] [--set <set>] [--exit-code] [common]\n       \
 envs grant (--new-set <set> | --x25519 <hex> --ed25519 <hex> [--set <set>]... | --fingerprint <fp> --set <set>... | --fingerprint <fp> --role <r> | --root-owner <fp> | --recovery | --passphrase) [common]\n       \
 envs revoke --fingerprint <fp> [--set <set>] [--destroy-unreadable] [common]\n       \
 envs rotate (--set <set> [--revoke <fp>]... | --root) [--destroy-unreadable] [common]\n       \
@@ -78,6 +84,10 @@ pub fn run(
         "get" => secret_ops::run_get(args, env, input, out, err),
         "history" => secret_ops::run_history(args, env, input, out, err),
         "rollback" => secret_ops::run_rollback(args, env, input, out, err),
+        "load" => ingest_cmd::run_load(args, env, input, out, err),
+        "export" => ingest_cmd::run_export(args, env, input, out, err),
+        "push" => push_cmd::run_push(args, env, input, out, err),
+        "status" => push_cmd::run_status(args, env, input, out, err),
         "grant" => access::run_grant(args, env, input, out, err),
         "revoke" => access::run_revoke(args, env, input, out, err),
         "rotate" => access::run_rotate(args, env, input, out, err),
@@ -146,10 +156,10 @@ mod tests {
 
     #[test]
     fn an_unknown_argument_is_a_usage_error() {
-        let (code, out, err) = call(&["push"]);
+        let (code, out, err) = call(&["not-a-command"]);
         assert_eq!(code, ExitCode::from(2));
         assert_eq!(out, "");
-        assert!(err.contains("unknown argument push"));
+        assert!(err.contains("unknown argument not-a-command"));
     }
 
     #[test]
