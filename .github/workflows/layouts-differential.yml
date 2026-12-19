@@ -1,0 +1,107 @@
+name: layouts-differential
+
+# Holds envs-ingest against pinned reference readers (compose-go, docker/cli kvfile, direnv,
+# systemd env-file.c, bash with the direnv stdlib, jsonc-parser, dotenv-expand and the Dev
+# Containers CLI). See tools/layouts/README.md.
+
+on:
+  pull_request:
+    paths:
+      - crates/envs-ingest/**
+      - tests/layouts/**
+      - tools/layouts/**
+      - .github/workflows/layouts-differential.yml
+  workflow_dispatch:
+    inputs:
+      count:
+        description: Fuzz inputs per target
+        default: "5000"
+      seed:
+        description: Fuzz seed (empty for the run number)
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.99.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: layouts-probe
+      - name: Build the envs probe
+        run: cargo build --release --locked -p envs-ingest --example layouts-probe
+      - name: Fetch and build the pinned references
+        run: python3 -I tools/layouts/differential/layouts.py setup
+      - name: Committed cases agree with the references
+        run: python3 -I tools/layouts/differential/layouts.py corpus
+      - name: Node-read dialects regenerate byte for byte
+        run: python3 -I tools/layouts/differential/layouts.py node-corpus
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: dialects
+            parts: go systemd
+          - group: expansion
+            parts: go node
+          - group: envrc
+            parts: envrc
+          - group: devcontainer
+            parts: node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.99.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: layouts-probe
+      - name: Build the envs probe
+        run: cargo build --release --locked -p envs-ingest --example layouts-probe
+      - name: Fetch and build the pinned references
+        env:
+          PARTS: ${{ matrix.parts }}
+        run: python3 -I tools/layouts/differential/layouts.py setup $PARTS
+      - name: Fuzz
+        env:
+          GROUP: ${{ matrix.group }}
+          COUNT: ${{ inputs.count || '5000' }}
+          SEED_INPUT: ${{ inputs.seed }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN: ${{ github.run_number }}
+        run: |
+          # A pull request fuzzes with its own fixed seed, so a rerun replays the same inputs.
+          if [ -n "$SEED_INPUT" ]; then
+            seed="$SEED_INPUT"
+          elif [ -n "$PR" ]; then
+            seed=$((PR * 1000 + 7))
+          else
+            seed="$RUN"
+          fi
+          case "$COUNT$seed" in *[!0-9]*) echo "count and seed must be numbers"; exit 1;; esac
+          python3 -I tools/layouts/differential/layouts.py fuzz "$GROUP" --count "$COUNT" --seed "$seed"

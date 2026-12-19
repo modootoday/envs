@@ -3,7 +3,7 @@
  "dialect": "devcontainer-json",
  "inputs": ["{\"remoteEnv\": {\"A\": \"${env:H}\"}}"],
  "env": {"H": "/h"},
- "host": {"localWorkspaceFolder": "/work/app", "containerWorkspaceFolder": "/workspaces/app", "devcontainerId": "0lmrsub9s2fk6f6ccnghbpj90et0ggel5j0q1i5n01q9t7fiimj8"},
+ "host": {"localWorkspaceFolder": "/work/app", "containerWorkspaceFolder": "/workspaces/app", "devcontainerId": "0p611l5k4mu93ip1sl5qbjvnc8kfaubt9fqjqmr0kjdeja0h8qvb"},
  "units": [[["A", "/h", "remoteEnv"]]],
  "findings": [],
  "verified": "devcontainers-cli@v0.93.0"

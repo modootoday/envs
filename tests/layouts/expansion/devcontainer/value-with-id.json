@@ -3,8 +3,8 @@
  "dialect": "devcontainer-json",
  "inputs": ["{\"containerEnv\": {\"A\": \"${localEnv:T}\"}}"],
  "env": {"T": "${devcontainerId}"},
- "host": {"localWorkspaceFolder": "/work/app", "containerWorkspaceFolder": "/workspaces/app", "devcontainerId": "0lmrsub9s2fk6f6ccnghbpj90et0ggel5j0q1i5n01q9t7fiimj8"},
- "units": [[["A", "0lmrsub9s2fk6f6ccnghbpj90et0ggel5j0q1i5n01q9t7fiimj8", "containerEnv"]]],
+ "host": {"localWorkspaceFolder": "/work/app", "containerWorkspaceFolder": "/workspaces/app", "devcontainerId": "0p611l5k4mu93ip1sl5qbjvnc8kfaubt9fqjqmr0kjdeja0h8qvb"},
+ "units": [[["A", "0p611l5k4mu93ip1sl5qbjvnc8kfaubt9fqjqmr0kjdeja0h8qvb", "containerEnv"]]],
  "findings": [],
  "verified": "devcontainers-cli@v0.93.0"
 }
