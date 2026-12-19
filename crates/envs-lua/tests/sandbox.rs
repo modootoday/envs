@@ -188,34 +188,32 @@ fn stdlib_and_globals_are_immutable_and_chunks_do_not_leak_state() {
 
     // Mutating string stdlib must fail cleanly.
     let mutate_stdlib = eval_trusted(&sandbox, "mutate_stdlib.luau", "string.sub = nil; return 1");
-    assert!(
-        matches!(mutate_stdlib, Err(SandboxError::Runtime(_))),
-        "expected runtime error mutating stdlib, got {mutate_stdlib:?}"
-    );
+    assert!(matches!(mutate_stdlib, Err(SandboxError::Runtime(_))));
 
     // Mutating _G must fail cleanly (or stay unobservable outside).
     let mutate_g = eval_trusted(&sandbox, "mutate_g.luau", "_G.evil = 'yes'; return _G.evil");
-    assert!(
-        matches!(mutate_g, Err(SandboxError::Runtime(_))),
-        "expected runtime error mutating _G, got {mutate_g:?}"
-    );
+    assert!(matches!(mutate_g, Err(SandboxError::Runtime(_))));
 
     // Chunk A sets a global in its isolated chunk env; Chunk B must not see it.
     let chunk_a = eval_trusted(
         &sandbox,
         "chunk_a.luau",
-        "leaked_secret = 'should_not_persist'; return leaked_secret",
+        "chunk_local_marker = 'should_not_persist'; return chunk_local_marker",
     )
     .expect("chunk A runs in its own env");
     assert_eq!(chunk_a, LuaValue::String("should_not_persist".to_owned()));
 
-    let chunk_b = eval_trusted(&sandbox, "chunk_b.luau", "return leaked_secret == nil")
+    let chunk_b = eval_trusted(&sandbox, "chunk_b.luau", "return chunk_local_marker == nil")
         .expect("chunk B stays clean");
     assert_eq!(chunk_b, LuaValue::Bool(true));
 
-    // Verify _G.leaked_secret is also nil.
-    let check_g = eval_trusted(&sandbox, "check_g.luau", "return _G.leaked_secret == nil")
-        .expect("_G remains clean");
+    // Verify _G.chunk_local_marker is also nil.
+    let check_g = eval_trusted(
+        &sandbox,
+        "check_g.luau",
+        "return _G.chunk_local_marker == nil",
+    )
+    .expect("_G remains clean");
     assert_eq!(check_g, LuaValue::Bool(true));
 }
 
@@ -361,10 +359,7 @@ fn gc_finalizers_cannot_escape_or_hang_and_rawset_cannot_bypass_proxies() {
         "local t = setmetatable({}, { __gc = function() while true do end end }); return 1",
     );
     #[cfg(not(feature = "luau"))]
-    assert!(
-        matches!(direct_gc, Err(SandboxError::Runtime(_))),
-        "lua54 must refuse __gc metamethod, got {direct_gc:?}"
-    );
+    assert!(matches!(direct_gc, Err(SandboxError::Runtime(_))));
     #[cfg(feature = "luau")]
     assert_eq!(direct_gc, Ok(LuaValue::Integer(1)));
 
@@ -425,10 +420,10 @@ fn non_finite_numbers_duplicate_keys_and_nul_names_are_rejected() {
     );
 
     // ScriptSource Debug must not dump raw script contents; NUL in script name must fail cleanly.
-    let secret_script = b"return 'super_secret_token_bytes'";
-    let src = ScriptSource::trust_local("redacted.luau", secret_script);
+    let payload_fixture = b"return 'private_fixture_marker'";
+    let src = ScriptSource::trust_local("redacted.luau", payload_fixture);
     let dbg = format!("{src:?}");
-    assert!(!dbg.contains("super_secret_token_bytes"));
+    assert!(!dbg.contains("private_fixture_marker"));
     assert!(dbg.contains("bytes_len"));
 
     let bad_name = ScriptSource::trust_local("bad\0name.luau", b"return 1");
