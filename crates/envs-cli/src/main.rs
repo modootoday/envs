@@ -2,10 +2,15 @@ use std::io::IsTerminal;
 use std::process::ExitCode;
 
 mod args;
+mod catalog;
+mod doctor;
 mod identity;
 mod import;
 mod keychain;
+mod login;
+mod run_cmd;
 mod secret;
+mod secret_ops;
 mod state;
 
 fn main() -> ExitCode {
@@ -19,6 +24,10 @@ fn main() -> ExitCode {
         terminal: stdin_terminal.then_some(secret::terminal_prompt as secret::TerminalPrompt),
         state_dir: state::state_dir(|name| std::env::var_os(name)),
         keychain: keychain::os_keychain(),
+        catalog: std::env::var("ENVS_CATALOG").ok().filter(|s| !s.is_empty()),
+        identity: std::env::var("ENVS_IDENTITY")
+            .ok()
+            .filter(|s| !s.is_empty()),
     };
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
