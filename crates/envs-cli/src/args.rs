@@ -4,15 +4,25 @@ use std::process::ExitCode;
 use crate::keychain::Keychain;
 use crate::secret::TerminalPrompt;
 use crate::state::StateDir;
-use crate::{identity, import};
+use crate::{doctor, identity, import, login, run_cmd, secret_ops};
 
 const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
-Usage: envs [--version | --help]\n       envs identity new [--plain | --force-plain] <path>\n       \
+Usage: envs [--version | --help]\n       \
+envs identity new [--plain | --force-plain] <path>\n       \
 envs identity keychain add [--force-plain] <identity file>\n       \
 envs identity keychain remove <fingerprint>\n       \
+envs login --identity <src> [--catalog <path>] [--set <name>] [--force-plain]\n       \
+envs login --logout\n       \
+envs init [--catalog <path>] [--identity <src>] [--label <name>] [--set <name>] [--force-plain]\n       \
+envs set <name> [--set <set>] [--label <k=v>]... [--expires-at <rfc3339>] [common]\n       \
+envs get <name> [--set <set>] [--version <n>] [--raw] [common]\n       \
+envs history <name> [--set <set>] [common]\n       \
+envs rollback <name> --version <n> [--set <set>] [common]\n       \
+envs run [--set <set>] [common] -- <command> [args...]\n       \
+envs doctor [--catalog <path>]\n       \
 envs import v4 <catalog.db> --identity <file> --to <new catalog>\n       \
 envs import v4 <catalog.db> --dry-run\n\n\
-The 1.0 rewrite is in progress; more commands arrive in later releases.\n";
+Common options: [--catalog <path>] [--identity <src>] [--force-plain]\n";
 
 /// `ENVS_KEK` as found in the environment.
 #[derive(Debug, Default)]
@@ -35,6 +45,10 @@ pub struct Env {
     pub state_dir: StateDir,
     /// The OS keychain; `None` in a build without the os-keychain feature.
     pub keychain: Option<Box<dyn Keychain>>,
+    /// `ENVS_CATALOG` default catalog path override.
+    pub catalog: Option<String>,
+    /// `ENVS_IDENTITY` default identity source override.
+    pub identity: Option<String>,
 }
 
 pub fn run(
@@ -52,6 +66,14 @@ pub fn run(
         "--help" | "-h" => write_ok(out, HELP),
         "identity" => identity::run(args, env, input, out, err),
         "import" => import::run(args, env, input, out, err),
+        "login" => login::run(args, env, input, out, err),
+        "init" => secret_ops::run_init(args, env, input, out, err),
+        "set" => secret_ops::run_set(args, env, input, out, err),
+        "get" => secret_ops::run_get(args, env, input, out, err),
+        "history" => secret_ops::run_history(args, env, input, out, err),
+        "rollback" => secret_ops::run_rollback(args, env, input, out, err),
+        "run" => run_cmd::run(args, env, input, out, err),
+        "doctor" => doctor::run(args, env, out, err),
         other => {
             let _ = writeln!(
                 err,
