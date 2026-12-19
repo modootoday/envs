@@ -6,6 +6,24 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.0.0-rc.1] - 2026-12-19
+
+- `envs-lua`: Sandboxed Luau host with instruction/time/memory budgets, `SecretStore`/`SecretRef`
+  handle isolation, HTTPS-only `HostContext` HTTP client with private-IP SSRF and DNS rebinding
+  defenses, `cloudflare-workers.luau` (bulk and versioned modes with `wrangler` vars collision
+  checks), `github-actions.luau` (repository, environment, and organization sealed secrets), and
+  `local.luau` (`apply_local_export` for lossless `envs-ingest` updates).
+- `envs-store`: Local `PushLedger` SQLite store (`push_ledger`) recording connector pushes and
+  computing `DriftReport` (`in-sync`, `stale`, `missing`, `extra`) without storing secret plaintext,
+  plus `Catalog::open_read_only` for read-only snapshot inspection.
+- `envs-cli`: Full 1.0 command suite (`login`, `init`, `set`, `get`, `history`, `rollback`, `run`,
+  `doctor`, `identity pubkey`, `grant`, `revoke`, `rotate`, `backup`, `restore`, `load`, `export`,
+  `push`, `status`), hardened snapshot copy/restore verification, and exit code `3` drift
+  reporting on `envs status --exit-code`.
+- Packaging & release readiness: workspace version bumped to `1.0.0-rc.1`, deterministic
+  Homebrew formula generator (`packaging/homebrew/generate-formula.mjs`) derived from `SHA256SUMS`,
+  SemVer-validated `npm/pack.mjs`, and end-to-end non-publishing `release.yml` dry-run packaging.
+
 - The 1.0 rewrite starts in this repository under the Apache License 2.0. The 0.x releases on npm
   (`@modootoday/envs` 0.1.0 to 0.6.0) are frozen and keep their original license.
 - Rust workspace with the `envs` binary (`--version`, `--help`) and the crates later phases fill;

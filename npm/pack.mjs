@@ -12,6 +12,10 @@ if (!version || !binariesDir || !outDir) {
   process.stderr.write("usage: node npm/pack.mjs <version> <binaries-dir> <out-dir>\n");
   process.exit(2);
 }
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+  process.stderr.write(`invalid semver version: ${version}\n`);
+  process.exit(2);
+}
 
 const npmDir = dirname(fileURLToPath(import.meta.url));
 const repoDir = resolve(npmDir, "..");
