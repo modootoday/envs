@@ -459,6 +459,14 @@ enum Block {
     Paren,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ContOp {
+    #[default]
+    None,
+    List,
+    Pipe,
+}
+
 // Each flag is an independent fact about the current command, not one mode among several.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
@@ -476,7 +484,7 @@ struct Lexer {
     has_cmd: bool,
     assign: bool,
     redirect: bool,
-    cont_op: bool,
+    cont_op: ContOp,
     cond: bool,
     /// Words seen inside the open conditional; bash refuses an empty one.
     cond_words: usize,
@@ -521,7 +529,7 @@ impl Lexer {
             && self.blocks.is_empty()
             && self.cmd_pos
             && !self.has_cmd
-            && !self.cont_op
+            && self.cont_op == ContOp::None
             && !self.assign
             && !self.redirect
             && !self.in_word;
@@ -811,7 +819,7 @@ impl Lexer {
             self.bail();
             return;
         }
-        if self.cont_op {
+        if self.cont_op != ContOp::None {
             return;
         }
         self.end_command();
@@ -848,7 +856,7 @@ impl Lexer {
                     self.bail();
                 }
                 self.end_command();
-                self.cont_op = true;
+                self.cont_op = ContOp::List;
                 i + 2
             }
             b'&' if next == Some(b'>') => {
@@ -871,7 +879,11 @@ impl Lexer {
                     self.bail();
                 }
                 self.end_command();
-                self.cont_op = true;
+                self.cont_op = if next == Some(b'|') {
+                    ContOp::List
+                } else {
+                    ContOp::Pipe
+                };
                 if matches!(next, Some(b'|' | b'&')) {
                     i + 2
                 } else {
@@ -887,7 +899,11 @@ impl Lexer {
                 i + 1
             }
             b')' => {
-                self.close(Block::Paren);
+                if self.cont_op == ContOp::None {
+                    self.close(Block::Paren);
+                } else {
+                    self.bail();
+                }
                 i + 1
             }
             _ => {
@@ -898,6 +914,7 @@ impl Lexer {
                     return i + 1;
                 }
                 self.redirect = true;
+                self.cont_op = ContOp::None;
                 if self.cmd_pos {
                     self.mark();
                 }
@@ -914,7 +931,8 @@ impl Lexer {
             return;
         }
         self.in_word = false;
-        self.cont_op = false;
+        let after_cont = self.cont_op;
+        self.cont_op = ContOp::None;
         let w = &s[self.word_start..i];
         if self.redirect {
             self.redirect = false;
@@ -939,7 +957,7 @@ impl Lexer {
                 w,
                 b"then" | b"else" | b"elif" | b"fi" | b"do" | b"done" | b"}"
             ) {
-                self.keyword(w);
+                self.keyword(w, after_cont);
             } else {
                 self.bail();
             }
@@ -956,7 +974,7 @@ impl Lexer {
             self.bail();
             return;
         }
-        self.keyword(w);
+        self.keyword(w, after_cont);
     }
 
     fn open(&mut self, block: Block) {
@@ -964,6 +982,7 @@ impl Lexer {
         self.filled.push(false);
         self.cmd_pos = true;
         self.has_cmd = false;
+        self.cont_op = ContOp::None;
         self.closed = false;
     }
 
@@ -987,13 +1006,17 @@ impl Lexer {
         self.closed = true;
     }
 
-    fn keyword(&mut self, w: &[u8]) {
+    fn keyword(&mut self, w: &[u8], after_cont: ContOp) {
         let top = self.blocks.last().copied();
         match w {
             b"if" => self.open(Block::IfCond),
             b"while" | b"until" => self.open(Block::LoopCond),
             b"{" => self.open(Block::Brace),
             b"then" | b"elif" | b"else" | b"do" => {
+                if after_cont != ContOp::None {
+                    self.bail();
+                    return;
+                }
                 let next = match (w, top) {
                     (b"then", Some(Block::IfCond)) => Block::IfBody,
                     (b"else", Some(Block::IfBody)) => Block::IfElse,
@@ -1013,17 +1036,37 @@ impl Lexer {
                 self.filled.pop();
                 self.open(next);
             }
-            b"fi" if top == Some(Block::IfElse) => self.close(Block::IfElse),
-            b"fi" => self.close(Block::IfBody),
-            b"done" => self.close(Block::LoopBody),
-            b"}" => self.close(Block::Brace),
+            b"fi" | b"done" | b"}" => {
+                if after_cont != ContOp::None {
+                    self.bail();
+                    return;
+                }
+                match w {
+                    b"fi" if top == Some(Block::IfElse) => self.close(Block::IfElse),
+                    b"fi" => self.close(Block::IfBody),
+                    b"done" => self.close(Block::LoopBody),
+                    b"}" => self.close(Block::Brace),
+                    _ => unreachable!(),
+                }
+            }
             b"for" | b"select" => {
                 self.blocks.push(Block::LoopHead);
                 self.filled.push(false);
                 self.has_cmd = true;
                 self.cmd_pos = false;
             }
-            b"!" | b"time" => {}
+            b"!" => {
+                if after_cont == ContOp::Pipe {
+                    self.bail();
+                }
+            }
+            b"time" => {
+                if after_cont == ContOp::Pipe {
+                    self.cmd_pos = false;
+                    self.has_cmd = true;
+                    self.mark();
+                }
+            }
             b"[[" => {
                 self.cond = true;
                 self.cond_words = 0;
@@ -1093,4 +1136,65 @@ fn is_assignment(w: &[u8]) -> bool {
         _ => &w[name..],
     };
     matches!(rest, [b'=', ..] | [b'+', b'=', ..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    fn values(text: &str) -> Vec<(String, String)> {
+        let doc = parse(text).unwrap();
+        doc.entries
+            .into_iter()
+            .map(|e| (e.key, e.value.as_str().to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn bails_on_continuation_operator_followed_by_invalid_token() {
+        assert_eq!(
+            values("if true; then\ntrue &&\nfi\nexport K3=00x\n"),
+            Vec::<(String, String)>::new()
+        );
+        assert_eq!(
+            values("export K2='|!1*'\nexport Z7= 9|!\nexport Z8=\nexport K2=later\n"),
+            vec![("K2".to_owned(), "|!1*".to_owned())]
+        );
+        assert_eq!(
+            values("( true && )\nexport K=1\n"),
+            Vec::<(String, String)>::new()
+        );
+        assert_eq!(
+            values("echo a |& ! true\nexport K=1\n"),
+            Vec::<(String, String)>::new()
+        );
+        assert_eq!(
+            values("( echo a | )\nexport K=1\n"),
+            Vec::<(String, String)>::new()
+        );
+        assert_eq!(
+            values("echo a | time (echo a)\nexport K=1\n"),
+            Vec::<(String, String)>::new()
+        );
+    }
+
+    #[test]
+    fn preserves_exports_after_valid_bang_and_pipeline_time() {
+        assert_eq!(
+            values("true && ! false\nexport K=1\n"),
+            vec![("K".to_owned(), "1".to_owned())]
+        );
+        assert_eq!(
+            values("echo a | time true\nexport K=1\n"),
+            vec![("K".to_owned(), "1".to_owned())]
+        );
+        assert_eq!(
+            values("echo a | time && echo b\nexport K=1\n"),
+            vec![("K".to_owned(), "1".to_owned())]
+        );
+        assert_eq!(
+            values("echo a |& time true\nexport K=1\n"),
+            vec![("K".to_owned(), "1".to_owned())]
+        );
+    }
 }
