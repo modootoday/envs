@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use mlua::Value;
 
 use crate::error::SandboxError;
+use crate::secret::SecretHandle;
 
 /// Bounded, host-owned representation of a value returned by a sandboxed Lua script.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +61,17 @@ fn convert(
             Ok(LuaValue::String(text.to_owned()))
         }
         Value::Table(table) => convert_table(table, depth, max_depth, max_nodes, nodes),
+        Value::UserData(ud) => {
+            if ud.is::<SecretHandle>() {
+                Err(SandboxError::Runtime(
+                    "cannot return SecretRef from sandbox".to_owned(),
+                ))
+            } else {
+                Err(SandboxError::Runtime(
+                    "unsupported userdata return value".to_owned(),
+                ))
+            }
+        }
         other => Err(SandboxError::Runtime(format!(
             "unsupported return value type: {}",
             other.type_name()

@@ -11,6 +11,8 @@ use mlua::{Lua, LuaOptions, StdLib, Table, Value, VmState};
 use crate::config::SandboxConfig;
 use crate::digest::{ScriptDigest, ScriptSource, verify_script};
 use crate::error::SandboxError;
+use crate::host::{HostContext, mount_host};
+use crate::layout::LayoutProfileDescriptor;
 use crate::value::{LuaValue, from_mlua};
 
 const DANGEROUS_GLOBALS: &[&str] = &[
@@ -39,13 +41,35 @@ const TRIP_NONE: u8 = 0;
 const TRIP_INSTRUCTION: u8 = 1;
 const TRIP_TIME: u8 = 2;
 
-struct ExecutionBudget {
+struct BudgetClock {
+    accumulated: Duration,
+    segment_start: Option<Instant>,
+}
+
+pub(crate) struct ExecutionBudget {
     active: AtomicBool,
     tripped: AtomicU8,
     ticks: AtomicU64,
     max_ticks: u64,
     max_duration: Duration,
-    started_at: Mutex<Instant>,
+    clock: Mutex<BudgetClock>,
+}
+
+pub(crate) struct BudgetPauseGuard<'a> {
+    budget: &'a ExecutionBudget,
+}
+
+impl<'a> BudgetPauseGuard<'a> {
+    pub(crate) fn new(budget: &'a ExecutionBudget) -> Self {
+        budget.pause();
+        Self { budget }
+    }
+}
+
+impl Drop for BudgetPauseGuard<'_> {
+    fn drop(&mut self) {
+        self.budget.resume();
+    }
 }
 
 impl ExecutionBudget {
@@ -56,21 +80,44 @@ impl ExecutionBudget {
             ticks: AtomicU64::new(0),
             max_ticks,
             max_duration,
-            started_at: Mutex::new(Instant::now()),
+            clock: Mutex::new(BudgetClock {
+                accumulated: Duration::ZERO,
+                segment_start: None,
+            }),
         }
     }
 
     fn begin(&self) {
         self.ticks.store(0, Ordering::Relaxed);
         self.tripped.store(TRIP_NONE, Ordering::SeqCst);
-        if let Ok(mut guard) = self.started_at.lock() {
-            *guard = Instant::now();
+        if let Ok(mut guard) = self.clock.lock() {
+            guard.accumulated = Duration::ZERO;
+            guard.segment_start = Some(Instant::now());
         }
         self.active.store(true, Ordering::SeqCst);
     }
 
+    fn pause(&self) {
+        if let Ok(mut guard) = self.clock.lock()
+            && let Some(start) = guard.segment_start.take()
+        {
+            guard.accumulated = guard.accumulated.saturating_add(start.elapsed());
+        }
+    }
+
+    fn resume(&self) {
+        if let Ok(mut guard) = self.clock.lock()
+            && guard.segment_start.is_none()
+        {
+            guard.segment_start = Some(Instant::now());
+        }
+    }
+
     fn end(&self) -> u8 {
         self.active.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.clock.lock() {
+            guard.segment_start = None;
+        }
         self.tripped.load(Ordering::SeqCst)
     }
 
@@ -93,11 +140,14 @@ impl ExecutionBudget {
             return Err(mlua::Error::runtime(INTERRUPT_SENTINEL));
         }
 
-        if let Ok(guard) = self.started_at.try_lock()
-            && guard.elapsed() > self.max_duration
-        {
-            self.tripped.store(TRIP_TIME, Ordering::SeqCst);
-            return Err(mlua::Error::runtime(INTERRUPT_SENTINEL));
+        if let Ok(guard) = self.clock.try_lock() {
+            let elapsed = guard
+                .accumulated
+                .saturating_add(guard.segment_start.map_or(Duration::ZERO, |s| s.elapsed()));
+            if elapsed > self.max_duration {
+                self.tripped.store(TRIP_TIME, Ordering::SeqCst);
+                return Err(mlua::Error::runtime(INTERRUPT_SENTINEL));
+            }
         }
 
         Ok(VmState::Continue)
@@ -166,12 +216,49 @@ impl Sandbox {
         &self.config
     }
 
-    /// Verifies and evaluates a script inside an isolated per-invocation environment.
+    /// Verifies and evaluates a script inside an isolated per-invocation environment without
+    /// mounted host capabilities.
     ///
     /// # Errors
     /// Returns a [`SandboxError`] if digest verification, bytecode checks, isolation invariants,
     /// execution limits, or bounded return conversion fail.
     pub fn eval(&self, script: &ScriptSource<'_>) -> Result<EvalOutcome, SandboxError> {
+        self.eval_inner(script, None)
+    }
+
+    /// Verifies and evaluates a script with a per-invocation capability `host` global mounted in
+    /// the isolated environment (`host.secret`, `host.seal_github_actions`, `host.http`, `host.layout`).
+    ///
+    /// # Errors
+    /// Returns a [`SandboxError`] if digest verification, capability policy, execution limits,
+    /// or bounded return conversion fail. Any error message is redacted against registered secrets.
+    pub fn eval_with_host(
+        &self,
+        script: &ScriptSource<'_>,
+        ctx: &HostContext,
+    ) -> Result<EvalOutcome, SandboxError> {
+        self.eval_inner(script, Some(ctx))
+            .map_err(|err| redact_sandbox_error(err, ctx))
+    }
+
+    /// Evaluates a layout profile script and validates its returned [`LayoutProfileDescriptor`].
+    ///
+    /// # Errors
+    /// Returns [`SandboxError::LayoutError`] or any VM/digest error if execution or validation fails.
+    pub fn eval_layout_profile(
+        &self,
+        script: &ScriptSource<'_>,
+        ctx: &HostContext,
+    ) -> Result<LayoutProfileDescriptor, SandboxError> {
+        let outcome = self.eval_with_host(script, ctx)?;
+        LayoutProfileDescriptor::from_lua_value(&outcome.value)
+    }
+
+    fn eval_inner(
+        &self,
+        script: &ScriptSource<'_>,
+        host_ctx: Option<&HostContext>,
+    ) -> Result<EvalOutcome, SandboxError> {
         if script.name.as_bytes().contains(&0) {
             return Err(SandboxError::Syntax(
                 "script name contains NUL byte".to_owned(),
@@ -179,6 +266,9 @@ impl Sandbox {
         }
         let (text, digest) = verify_script(script, self.config.max_script_bytes)?;
         let env = create_isolated_env(&self.lua)?;
+        if let Some(ctx) = host_ctx {
+            mount_host(&self.lua, &env, ctx, &self.config, &self.budget)?;
+        }
 
         let chunk = self
             .lua
@@ -400,14 +490,40 @@ fn map_load_error(err: mlua::Error) -> SandboxError {
     }
 }
 
+fn extract_sandbox_error(err: &mlua::Error) -> Option<SandboxError> {
+    match err {
+        mlua::Error::MemoryError(_) => Some(SandboxError::MemoryLimitExceeded),
+        mlua::Error::ExternalError(arc) => arc.downcast_ref::<SandboxError>().cloned(),
+        mlua::Error::CallbackError { cause, .. } => extract_sandbox_error(cause),
+        _ => None,
+    }
+}
+
 fn map_runtime_error(err: &mlua::Error, tripped: u8, config: &SandboxConfig) -> SandboxError {
     if tripped != TRIP_NONE {
         return map_trip_error(tripped, config);
     }
+    if let Some(sb) = extract_sandbox_error(err) {
+        return sb;
+    }
     match err {
-        mlua::Error::MemoryError(_) => SandboxError::MemoryLimitExceeded,
         mlua::Error::SyntaxError { message, .. } => SandboxError::Syntax(message.clone()),
         other => SandboxError::Runtime(other.to_string()),
+    }
+}
+
+fn redact_sandbox_error(err: SandboxError, ctx: &HostContext) -> SandboxError {
+    const MIN_LEN: usize = 4;
+    let secrets = ctx.secrets();
+    match err {
+        SandboxError::HttpDenied(msg) => SandboxError::HttpDenied(secrets.redact(&msg, MIN_LEN)),
+        SandboxError::HttpTransport(msg) => {
+            SandboxError::HttpTransport(secrets.redact(&msg, MIN_LEN))
+        }
+        SandboxError::LayoutError(msg) => SandboxError::LayoutError(secrets.redact(&msg, MIN_LEN)),
+        SandboxError::Runtime(msg) => SandboxError::Runtime(secrets.redact(&msg, MIN_LEN)),
+        SandboxError::Syntax(msg) => SandboxError::Syntax(secrets.redact(&msg, MIN_LEN)),
+        other => other,
     }
 }
 
