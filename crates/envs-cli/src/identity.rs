@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use envs_crypto::CryptoError;
+use envs_crypto::hex;
 use envs_crypto::identity::Identity;
 use envs_crypto::identity_file::{
     FileError, IdentityFile, Protection, encode_plain, encode_sealed, load, save,
@@ -18,6 +19,7 @@ use crate::keychain;
 use crate::secret::{self, TerminalPrompt};
 
 pub const USAGE: &str = "Usage: envs identity new [--plain | --force-plain] <path>\n       \
+envs identity pubkey [--force-plain] <identity file | keychain:fingerprint>\n       \
 envs identity keychain add [--force-plain] <identity file>\n       \
 envs identity keychain remove <fingerprint>\n\n\
 The private keys are sealed under a passphrase you type twice. --plain keeps them unsealed,\n\
@@ -27,25 +29,41 @@ protected by the file mode only, and is refused where group or other can reach t
 const NOT_PRIVATE_HINT: &str = "envs: seal the identity file under a passphrase, move it to a \
 directory only you can use (mode 0700), or pass --force-plain";
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Command {
+    New,
+    Pubkey,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct Args {
+    command: Command,
     path: Option<String>,
     plain: bool,
     force_plain: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
-    match args.next().as_deref() {
-        Some("new") => {}
+    let command = match args.next().as_deref() {
+        Some("new") => Command::New,
+        Some("pubkey") => Command::Pubkey,
         Some(other) => return Err(format!("unknown identity command {}", other.escape_debug())),
         None => return Err("missing the identity command".to_owned()),
-    }
-    let mut parsed = Args::default();
+    };
+    let mut parsed = Args {
+        command,
+        path: None,
+        plain: false,
+        force_plain: false,
+    };
     for arg in args {
         match arg.as_str() {
-            "--plain" => parsed.plain = true,
+            "--plain" if parsed.command == Command::New => parsed.plain = true,
+            "--plain" => return Err("--plain applies only to identity new".to_owned()),
             "--force-plain" => {
-                parsed.plain = true;
+                if parsed.command == Command::New {
+                    parsed.plain = true;
+                }
                 parsed.force_plain = true;
             }
             flag if flag.starts_with("--") => {
@@ -56,7 +74,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     if parsed.path.is_none() {
-        return Err("missing the identity file path".to_owned());
+        let what = match parsed.command {
+            Command::New => "the identity file path",
+            Command::Pubkey => "the identity source",
+        };
+        return Err(format!("missing {what}"));
     }
     Ok(parsed)
 }
@@ -70,13 +92,13 @@ pub fn report(err: &mut impl Write, e: &FileError) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn sealed_bytes(
-    identity: &Identity,
+/// Prompts twice (without echo when `terminal` is set) for a new passphrase and rejects mismatches.
+pub(crate) fn read_confirmed_passphrase(
+    prompt: &str,
     terminal: Option<TerminalPrompt>,
     input: &mut impl BufRead,
     err: &mut impl Write,
-) -> Result<Zeroizing<Vec<u8>>, ExitCode> {
-    let prompt = "Passphrase for the new identity file (at least 16 characters): ";
+) -> Result<Zeroizing<String>, ExitCode> {
     let Some(first) = secret::read(prompt, terminal, input, err).filter(|p| !p.is_empty()) else {
         let _ = writeln!(err, "envs: no passphrase was given");
         return Err(ExitCode::from(2));
@@ -86,6 +108,17 @@ fn sealed_bytes(
         let _ = writeln!(err, "envs: the passphrases differ; nothing was written");
         return Err(ExitCode::from(2));
     }
+    Ok(first)
+}
+
+fn sealed_bytes(
+    identity: &Identity,
+    terminal: Option<TerminalPrompt>,
+    input: &mut impl BufRead,
+    err: &mut impl Write,
+) -> Result<Zeroizing<Vec<u8>>, ExitCode> {
+    let prompt = "Passphrase for the new identity file (at least 16 characters): ";
+    let first = read_confirmed_passphrase(prompt, terminal, input, err)?;
     encode_sealed(identity, &first)
         .map(Zeroizing::new)
         .map_err(|e| {
@@ -108,7 +141,6 @@ pub fn run(
     if args.next_if(|first| first == "keychain").is_some() {
         return keychain::run(args, env, input, out, err);
     }
-    let terminal = env.terminal;
     let parsed = match parse(args) {
         Ok(parsed) => parsed,
         Err(message) => {
@@ -117,6 +149,21 @@ pub fn run(
         }
     };
     let path = parsed.path.as_deref().unwrap_or_default();
+    match parsed.command {
+        Command::New => run_new(path, &parsed, env, input, out, err),
+        Command::Pubkey => run_pubkey(path, parsed.force_plain, env, input, out, err),
+    }
+}
+
+fn run_new(
+    path: &str,
+    parsed: &Args,
+    env: &Env,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> ExitCode {
+    let terminal = env.terminal;
     let identity = match Identity::generate() {
         Ok(identity) => identity,
         Err(e) => {
@@ -147,6 +194,33 @@ pub fn run(
         "Created a {kind} identity file at \"{}\"\nfingerprint {}",
         path.escape_debug(),
         identity.fingerprint()
+    )
+    .is_err()
+    {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_pubkey(
+    source: &str,
+    force_plain: bool,
+    env: &Env,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> ExitCode {
+    let key = match unlock(source, force_plain, env, input, err) {
+        Ok(k) => k,
+        Err(code) => return code,
+    };
+    let id = key.identity();
+    if writeln!(
+        out,
+        "fingerprint {}\nx25519 {}\ned25519 {}",
+        id.fingerprint(),
+        hex::lower(&id.x25519_public()),
+        hex::lower(&id.ed25519_public()),
     )
     .is_err()
     {
@@ -224,7 +298,7 @@ pub fn unlock_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, parse};
+    use super::{Args, Command, parse};
 
     fn args(list: &[&str]) -> Result<Args, String> {
         parse(list.iter().map(ToString::to_string))
@@ -235,6 +309,7 @@ mod tests {
         assert_eq!(
             args(&["new", "id"]).unwrap(),
             Args {
+                command: Command::New,
                 path: Some("id".to_owned()),
                 plain: false,
                 force_plain: false
@@ -242,10 +317,21 @@ mod tests {
         );
         let forced = args(&["new", "--force-plain", "id"]).unwrap();
         assert!(forced.plain && forced.force_plain);
+        assert_eq!(
+            args(&["pubkey", "--force-plain", "keychain:abc"]).unwrap(),
+            Args {
+                command: Command::Pubkey,
+                path: Some("keychain:abc".to_owned()),
+                plain: false,
+                force_plain: true
+            }
+        );
         for bad in [
             &[][..],
             &["show", "id"][..],
             &["new"][..],
+            &["pubkey"][..],
+            &["pubkey", "--plain", "id"][..],
             &["new", "a", "b"][..],
             &["new", "id", "--passphrase"][..],
         ] {

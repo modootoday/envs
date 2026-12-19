@@ -250,25 +250,47 @@ impl Catalog {
     /// # Errors
     /// `File` for anything section 8 refuses.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
+        Self::open_inner(path, false)
+    }
+
+    /// Opens a catalog strictly read-only without applying SQLite writer settings.
+    ///
+    /// # Errors
+    /// `File` for anything section 8 refuses.
+    pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
+        Self::open_inner(path, true)
+    }
+
+    fn open_inner(path: &Path, read_only: bool) -> Result<Self, StoreError> {
         let before = refuse_wal(path)?;
-        let rw = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        );
-        let (conn, writable) = match rw {
-            Ok(conn) => (conn, true),
-            Err(_) => (
+        let (conn, writable) = if read_only {
+            (
                 Connection::open_with_flags(
                     path,
                     OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
                 )?,
                 false,
-            ),
+            )
+        } else {
+            let rw = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            );
+            match rw {
+                Ok(conn) => (conn, true),
+                Err(_) => (
+                    Connection::open_with_flags(
+                        path,
+                        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    )?,
+                    false,
+                ),
+            }
         };
         harden(&conn)?;
         same_file_no_wal(&conn, path, before)?;
         schema::check(&conn)?;
-        let writable = writable && !conn.is_readonly(rusqlite::MAIN_DB)?;
+        let writable = !read_only && writable && !conn.is_readonly(rusqlite::MAIN_DB)?;
         if writable {
             writer_settings(&conn)?;
         }

@@ -4,11 +4,12 @@ use std::process::ExitCode;
 use crate::keychain::Keychain;
 use crate::secret::TerminalPrompt;
 use crate::state::StateDir;
-use crate::{doctor, identity, import, login, run_cmd, secret_ops};
+use crate::{access, backup, doctor, identity, import, login, run_cmd, secret_ops};
 
 const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
 Usage: envs [--version | --help]\n       \
 envs identity new [--plain | --force-plain] <path>\n       \
+envs identity pubkey [--force-plain] <identity file | keychain:fingerprint>\n       \
 envs identity keychain add [--force-plain] <identity file>\n       \
 envs identity keychain remove <fingerprint>\n       \
 envs login --identity <src> [--catalog <path>] [--set <name>] [--force-plain]\n       \
@@ -18,6 +19,11 @@ envs set <name> [--set <set>] [--label <k=v>]... [--expires-at <rfc3339>] [commo
 envs get <name> [--set <set>] [--version <n>] [--raw] [common]\n       \
 envs history <name> [--set <set>] [common]\n       \
 envs rollback <name> --version <n> [--set <set>] [common]\n       \
+envs grant (--new-set <set> | --x25519 <hex> --ed25519 <hex> [--set <set>]... | --fingerprint <fp> --set <set>... | --fingerprint <fp> --role <r> | --root-owner <fp> | --recovery | --passphrase) [common]\n       \
+envs revoke --fingerprint <fp> [--set <set>] [--destroy-unreadable] [common]\n       \
+envs rotate (--set <set> [--revoke <fp>]... | --root) [--destroy-unreadable] [common]\n       \
+envs backup --to <snapshot> [--catalog <path>] [--force]\n       \
+envs restore <snapshot> [--to <catalog> | --catalog <path>] [--force] [--trust]\n       \
 envs run [--set <set>] [common] -- <command> [args...]\n       \
 envs doctor [--catalog <path>]\n       \
 envs import v4 <catalog.db> --identity <file> --to <new catalog>\n       \
@@ -72,6 +78,11 @@ pub fn run(
         "get" => secret_ops::run_get(args, env, input, out, err),
         "history" => secret_ops::run_history(args, env, input, out, err),
         "rollback" => secret_ops::run_rollback(args, env, input, out, err),
+        "grant" => access::run_grant(args, env, input, out, err),
+        "revoke" => access::run_revoke(args, env, input, out, err),
+        "rotate" => access::run_rotate(args, env, input, out, err),
+        "backup" => backup::run_backup(args, env, out, err),
+        "restore" => backup::run_restore(args, env, input, out, err),
         "run" => run_cmd::run(args, env, input, out, err),
         "doctor" => doctor::run(args, env, out, err),
         other => {
