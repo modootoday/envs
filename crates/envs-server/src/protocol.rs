@@ -103,13 +103,17 @@ pub fn decode_lower_hex_fixed<const N: usize>(s: &str) -> Result<[u8; N], Protoc
     if bytes.len() != N * 2 {
         return Err(ProtocolError::InvalidHex);
     }
-    let mut out = [0u8; N];
-    for (idx, chunk) in bytes.as_chunks::<2>().0.iter().enumerate() {
-        let hi = lower_hex_nibble(chunk[0]).ok_or(ProtocolError::InvalidHex)?;
-        let lo = lower_hex_nibble(chunk[1]).ok_or(ProtocolError::InvalidHex)?;
-        out[idx] = (hi << 4) | lo;
-    }
-    Ok(out)
+    let out = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|chunk| {
+            let hi = lower_hex_nibble(chunk[0]).ok_or(ProtocolError::InvalidHex)?;
+            let lo = lower_hex_nibble(chunk[1]).ok_or(ProtocolError::InvalidHex)?;
+            Ok((hi << 4) | lo)
+        })
+        .collect::<Result<Vec<u8>, ProtocolError>>()?;
+    out.try_into().map_err(|_| ProtocolError::InvalidHex)
 }
 
 const fn lower_hex_nibble(b: u8) -> Option<u8> {
