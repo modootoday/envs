@@ -1,7 +1,9 @@
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
+mod access;
 mod args;
+mod backup;
 mod catalog;
 mod doctor;
 mod identity;

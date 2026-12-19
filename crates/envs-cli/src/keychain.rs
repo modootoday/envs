@@ -100,7 +100,7 @@ pub fn account(fingerprint: &str) -> String {
     format!("identity-v1:{fingerprint}")
 }
 
-fn is_fingerprint(text: &str) -> bool {
+pub(crate) fn is_fingerprint(text: &str) -> bool {
     text.len() == 52
         && text
             .bytes()
