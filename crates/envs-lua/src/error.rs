@@ -15,6 +15,13 @@ pub enum SandboxError {
     TimeLimitExceeded { limit_ms: u64 },
     OutputDepthExceeded { limit: usize },
     OutputSizeExceeded { limit: usize },
+    SecretNotFound { name: String },
+    InvalidPublicKey,
+    SealFailed,
+    CapabilityDenied(&'static str),
+    HttpDenied(String),
+    HttpTransport(String),
+    LayoutError(String),
     Syntax(String),
     Runtime(String),
     Init(String),
@@ -61,6 +68,13 @@ impl fmt::Display for SandboxError {
             Self::OutputSizeExceeded { limit } => {
                 write!(f, "Lua return value exceeds maximum node count ({limit})")
             }
+            Self::SecretNotFound { name } => write!(f, "secret `{name}` not found"),
+            Self::InvalidPublicKey => write!(f, "invalid X25519 public key"),
+            Self::SealFailed => write!(f, "failed to seal secret payload"),
+            Self::CapabilityDenied(cap) => write!(f, "capability `{cap}` is denied"),
+            Self::HttpDenied(msg) => write!(f, "HTTP request denied: {msg}"),
+            Self::HttpTransport(msg) => write!(f, "HTTP transport failed: {msg}"),
+            Self::LayoutError(msg) => write!(f, "layout descriptor invalid: {msg}"),
             Self::Syntax(msg) => write!(f, "Lua syntax error: {msg}"),
             Self::Runtime(msg) => write!(f, "Lua runtime error: {msg}"),
             Self::Init(msg) => write!(f, "Lua sandbox initialization failed: {msg}"),
