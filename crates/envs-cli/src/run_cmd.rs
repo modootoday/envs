@@ -74,16 +74,16 @@ pub fn run(
         Err(code) => return code,
     };
     let pairs = {
-        let access = match session.keys(Unlock::Identity(key.identity())) {
-            Ok(a) => a,
+        let set_name = resolve_set_name(parsed.common.set.as_deref(), &profile);
+        let raw_entries = match session.keys(Unlock::Identity(key.identity())) {
+            Ok(access) => {
+                match resolve_set_secrets(&session, &access, &set_name, &current_timestamp()) {
+                    Ok(entries) => entries,
+                    Err(e) => return report_read_error(err, &e),
+                }
+            }
             Err(e) => return report_read_error(err, &e),
         };
-        let set_name = resolve_set_name(parsed.common.set.as_deref(), &profile);
-        let raw_entries =
-            match resolve_set_secrets(&session, &access, &set_name, &current_timestamp()) {
-                Ok(entries) => entries,
-                Err(e) => return report_read_error(err, &e),
-            };
         match validate_env_pairs(raw_entries, err) {
             Ok(validated) => validated,
             Err(code) => return code,

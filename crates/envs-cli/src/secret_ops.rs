@@ -266,15 +266,14 @@ fn load_existing_aliases(
     name: &str,
     err: &mut impl Write,
 ) -> Result<BTreeMap<String, u64>, ExitCode> {
-    let access = match session.keys(Unlock::Identity(id)) {
-        Ok(a) => a,
-        Err(e) => return Err(report_read_error(err, &e)),
-    };
-    match find(session.state(), &access, set_name, name) {
-        Ok((_, sec)) => {
-            aliases(session.state(), &access, sec).map_err(|e| report_read_error(err, &e))
-        }
-        Err(ReadError::NoSuchSecret) => Ok(BTreeMap::new()),
+    match session.keys(Unlock::Identity(id)) {
+        Ok(access) => match find(session.state(), &access, set_name, name) {
+            Ok((_, sec)) => {
+                aliases(session.state(), &access, sec).map_err(|e| report_read_error(err, &e))
+            }
+            Err(ReadError::NoSuchSecret) => Ok(BTreeMap::new()),
+            Err(e) => Err(report_read_error(err, &e)),
+        },
         Err(e) => Err(report_read_error(err, &e)),
     }
 }
@@ -435,18 +434,20 @@ pub fn run_history(
         Ok(s) => s,
         Err(code) => return code,
     };
-    let access = match session.keys(Unlock::Identity(key.identity())) {
-        Ok(a) => a,
-        Err(e) => return report_read_error(err, &e),
-    };
     let set_name = resolve_set_name(parsed.common.set.as_deref(), &profile);
     let name = parsed.name.as_deref().unwrap_or_default();
-    let (_, secret_rec) = match find(session.state(), &access, &set_name, name) {
-        Ok(found) => found,
-        Err(e) => return report_read_error(err, &e),
-    };
-    let alias_map = match aliases(session.state(), &access, secret_rec) {
-        Ok(a) => a,
+    let (secret_rec, alias_map) = match session.keys(Unlock::Identity(key.identity())) {
+        Ok(access) => {
+            let (_, rec) = match find(session.state(), &access, &set_name, name) {
+                Ok(found) => found,
+                Err(e) => return report_read_error(err, &e),
+            };
+            let map = match aliases(session.state(), &access, rec) {
+                Ok(a) => a,
+                Err(e) => return report_read_error(err, &e),
+            };
+            (rec, map)
+        }
         Err(e) => return report_read_error(err, &e),
     };
     let mut by_ver: BTreeMap<u64, Vec<&str>> = BTreeMap::new();
@@ -583,24 +584,25 @@ fn load_rollback_aliases(
     target_ver: u64,
     err: &mut impl Write,
 ) -> Result<BTreeMap<String, u64>, ExitCode> {
-    let access = match session.keys(Unlock::Identity(id)) {
-        Ok(a) => a,
-        Err(e) => return Err(report_read_error(err, &e)),
-    };
-    let (_, secret_rec) =
-        find(session.state(), &access, set_name, name).map_err(|e| report_read_error(err, &e))?;
-    let Some(ver) = secret_rec.version(target_ver) else {
-        let _ = writeln!(err, "envs: version {target_ver} does not exist");
-        return Err(ExitCode::FAILURE);
-    };
-    if ver.state != State::Enabled {
-        let _ = writeln!(
-            err,
-            "envs: cannot roll back to version {target_ver} because it is not enabled"
-        );
-        return Err(ExitCode::FAILURE);
+    match session.keys(Unlock::Identity(id)) {
+        Ok(access) => {
+            let (_, secret_rec) = find(session.state(), &access, set_name, name)
+                .map_err(|e| report_read_error(err, &e))?;
+            let Some(ver) = secret_rec.version(target_ver) else {
+                let _ = writeln!(err, "envs: version {target_ver} does not exist");
+                return Err(ExitCode::FAILURE);
+            };
+            if ver.state != State::Enabled {
+                let _ = writeln!(
+                    err,
+                    "envs: cannot roll back to version {target_ver} because it is not enabled"
+                );
+                return Err(ExitCode::FAILURE);
+            }
+            aliases(session.state(), &access, secret_rec).map_err(|e| report_read_error(err, &e))
+        }
+        Err(e) => Err(report_read_error(err, &e)),
     }
-    aliases(session.state(), &access, secret_rec).map_err(|e| report_read_error(err, &e))
 }
 
 fn parse_version_arg(next: Option<String>) -> Result<u64, String> {
