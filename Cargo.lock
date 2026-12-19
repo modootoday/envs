@@ -686,6 +686,8 @@ name = "envs-server"
 version = "1.0.0-rc.1"
 dependencies = [
  "envs-core",
+ "envs-crypto",
+ "subtle",
 ]
 
 [[package]]
