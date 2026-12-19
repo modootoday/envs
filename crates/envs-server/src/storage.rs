@@ -855,6 +855,8 @@ fn restrict_file_mode(path: &Path) -> Result<(), ServerError> {
             })?;
         }
     }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 

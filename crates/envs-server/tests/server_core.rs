@@ -143,7 +143,11 @@ fn http_req(
     let mut resp = Vec::new();
     match s.read_to_end(&mut resp) {
         Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset && !resp.is_empty() => {}
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ) && !resp.is_empty() => {}
         Err(e) => panic!("read HTTP response failed: {e}"),
     }
     let sep = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
