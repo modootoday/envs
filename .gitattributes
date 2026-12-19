@@ -1,3 +1,4 @@
-# Fixtures and vectors are compared byte for byte; never convert their line endings.
+# Fixtures, vectors and digest-pinned connectors are compared byte for byte; never convert their line endings.
+connectors/*.luau -text
 tests/layouts/** -text
 vectors/v5/*.json -text

@@ -32,6 +32,12 @@ impl ScriptDigest {
         Ok(Self(out))
     }
 
+    /// Wraps a raw 32-byte SHA-256 digest.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// Computes the SHA-256 digest of raw script bytes.
     #[must_use]
     pub fn compute(bytes: &[u8]) -> Self {

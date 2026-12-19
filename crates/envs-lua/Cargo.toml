@@ -24,9 +24,13 @@ rustls-native-certs = "=0.8.5"
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"
 subtle = "=2.6.1"
+toml_edit = { version = "=0.25.21", default-features = false, features = ["parse"] }
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
 url = "=2.5.9"
 zeroize = "=1.9.2"
+
+[dev-dependencies]
+envs-store = { path = "../envs-store" }
 
 [lints]
 workspace = true

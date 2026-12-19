@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::fmt;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use mlua::{Lua, Table, Value};
@@ -16,6 +18,7 @@ use crate::value::LuaValue;
 use crate::vm::{BudgetPauseGuard, ExecutionBudget};
 
 const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
+const MAX_URL_ENCODE_INPUT_BYTES: usize = 4096;
 
 /// Host capabilities granted to one sandboxed script invocation.
 ///
@@ -27,6 +30,7 @@ pub struct HostContext {
     dns_resolver: Arc<dyn DnsResolver>,
     http_transport: Arc<dyn HttpTransport>,
     seal_enabled: bool,
+    params: BTreeMap<String, LuaValue>,
 }
 
 impl Default for HostContext {
@@ -45,6 +49,7 @@ impl HostContext {
             dns_resolver: Arc::new(SystemDnsResolver::default()),
             http_transport: Arc::new(UreqTransport::new()),
             seal_enabled: true,
+            params: BTreeMap::new(),
         }
     }
 
@@ -83,6 +88,26 @@ impl HostContext {
         self
     }
 
+    /// Registers one read-only configuration parameter exposed under `host.params[key]`.
+    #[must_use]
+    pub fn with_param(mut self, key: impl Into<String>, value: LuaValue) -> Self {
+        self.params.insert(key.into(), value);
+        self
+    }
+
+    /// Registers multiple read-only configuration parameters exposed under `host.params`.
+    #[must_use]
+    pub fn with_params<I, K>(mut self, params: I) -> Self
+    where
+        I: IntoIterator<Item = (K, LuaValue)>,
+        K: Into<String>,
+    {
+        for (k, v) in params {
+            self.params.insert(k.into(), v);
+        }
+        self
+    }
+
     /// Borrows the attached secret store.
     #[must_use]
     pub fn secrets(&self) -> &SecretStore {
@@ -96,6 +121,7 @@ impl fmt::Debug for HostContext {
             .field("secret_count", &self.secrets.len())
             .field("http_enabled", &self.http_policy.is_some())
             .field("seal_enabled", &self.seal_enabled)
+            .field("param_count", &self.params.len())
             .finish_non_exhaustive()
     }
 }
@@ -115,6 +141,8 @@ pub(crate) fn mount_host(
     mount_seal_fn(lua, &host_tbl, ctx)?;
     mount_http_fn(lua, &host_tbl, ctx, config, budget)?;
     mount_json_decode_fn(lua, &host_tbl, config)?;
+    mount_url_encode_fn(lua, &host_tbl)?;
+    mount_params_tbl(lua, &host_tbl, &ctx.params)?;
     mount_layout_tbl(lua, &host_tbl)?;
 
     let frozen_host = freeze_table(lua, &host_tbl)?;
@@ -414,7 +442,7 @@ fn lua_value_to_mlua(lua: &Lua, val: &LuaValue) -> Result<Value, SandboxError> {
                 tbl.set(idx + 1, lua_value_to_mlua(lua, item)?)
                     .map_err(|e| SandboxError::Runtime(e.to_string()))?;
             }
-            Ok(Value::Table(tbl))
+            Ok(Value::Table(freeze_table(lua, &tbl)?))
         }
         LuaValue::Map(map) => {
             let tbl = lua
@@ -424,9 +452,55 @@ fn lua_value_to_mlua(lua: &Lua, val: &LuaValue) -> Result<Value, SandboxError> {
                 tbl.set(k.as_str(), lua_value_to_mlua(lua, v)?)
                     .map_err(|e| SandboxError::Runtime(e.to_string()))?;
             }
-            Ok(Value::Table(tbl))
+            Ok(Value::Table(freeze_table(lua, &tbl)?))
         }
     }
+}
+
+fn mount_url_encode_fn(lua: &Lua, host_tbl: &Table) -> Result<(), SandboxError> {
+    let encode_fn = lua
+        .create_function(|_, raw: String| -> mlua::Result<String> {
+            if raw.len() > MAX_URL_ENCODE_INPUT_BYTES {
+                return Err(mlua::Error::external(SandboxError::Runtime(format!(
+                    "url_encode input exceeds {MAX_URL_ENCODE_INPUT_BYTES} byte limit"
+                ))));
+            }
+            let mut out = String::with_capacity(raw.len());
+            for &b in raw.as_bytes() {
+                if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                    out.push(char::from(b));
+                } else {
+                    let _ = write!(out, "%{b:02X}");
+                }
+            }
+            Ok(out)
+        })
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+
+    host_tbl
+        .set("url_encode", encode_fn)
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    Ok(())
+}
+
+fn mount_params_tbl(
+    lua: &Lua,
+    host_tbl: &Table,
+    params: &BTreeMap<String, LuaValue>,
+) -> Result<(), SandboxError> {
+    let params_tbl = lua
+        .create_table()
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    for (k, v) in params {
+        params_tbl
+            .set(k.as_str(), lua_value_to_mlua(lua, v)?)
+            .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    }
+    let frozen_params = freeze_table(lua, &params_tbl)?;
+    host_tbl
+        .set("params", frozen_params)
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    Ok(())
 }
 
 #[cfg(feature = "luau")]
@@ -447,6 +521,29 @@ fn freeze_table(lua: &Lua, table: &Table) -> Result<Table, SandboxError> {
             },
         )
         .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    let real_len = table.clone();
+    let len_fn = lua
+        .create_function(move |_, _tbl: Table| -> mlua::Result<usize> { Ok(real_len.raw_len()) })
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    let next_fn: mlua::Function = lua
+        .globals()
+        .get("next")
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    let real_pairs = table.clone();
+    let pairs_fn = lua
+        .create_function(
+            move |lua, proxy_tbl: Table| -> mlua::Result<(mlua::Function, Table, Value)> {
+                let iter_next = next_fn.clone();
+                let iter_table = real_pairs.clone();
+                let iter = lua.create_function(
+                    move |_, (_state, prev_key): (Value, Value)| -> mlua::Result<(Value, Value)> {
+                        iter_next.call::<(Value, Value)>((iter_table.clone(), prev_key))
+                    },
+                )?;
+                Ok((iter, proxy_tbl, Value::Nil))
+            },
+        )
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
     let proxy = lua
         .create_table()
         .map_err(|e| SandboxError::Runtime(e.to_string()))?;
@@ -456,6 +553,10 @@ fn freeze_table(lua: &Lua, table: &Table) -> Result<Table, SandboxError> {
     mt.set("__index", table.clone())
         .map_err(|e| SandboxError::Runtime(e.to_string()))?;
     mt.set("__newindex", deny)
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    mt.set("__len", len_fn)
+        .map_err(|e| SandboxError::Runtime(e.to_string()))?;
+    mt.set("__pairs", pairs_fn)
         .map_err(|e| SandboxError::Runtime(e.to_string()))?;
     mt.set("__metatable", "locked")
         .map_err(|e| SandboxError::Runtime(e.to_string()))?;

@@ -6,6 +6,7 @@ pub mod file;
 pub mod ids;
 pub mod import_v4;
 pub mod keys;
+pub mod ledger;
 pub mod payload;
 mod platform;
 pub mod read;
@@ -18,6 +19,9 @@ mod write;
 pub use error::{ReadError, ReplayError, StoreError};
 pub use file::{Catalog, Expect, LogRow};
 pub use keys::{Keys, Unlock};
+pub use ledger::{
+    CatalogEntryRef, DriftEntry, DriftKind, DriftReport, PushLedger, PushLedgerEntry,
+};
 pub use read::{Secret, Selector};
 pub use replay::{CatalogState, replay};
 pub use session::Session;
