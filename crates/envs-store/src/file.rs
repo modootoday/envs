@@ -56,7 +56,7 @@ pub struct Catalog {
 
 /// Refuses a file whose header selects WAL: SQLite enters WAL when byte 18 or byte 19 is 2.
 /// Returns the identity of the file whose header was read.
-fn refuse_wal(path: &Path) -> Result<FileId, StoreError> {
+pub(crate) fn refuse_wal(path: &Path) -> Result<FileId, StoreError> {
     let mut head = [0u8; 20];
     let mut file = std::fs::File::open(path)?;
     let id = FileId::of(&file.metadata()?);
@@ -76,7 +76,11 @@ fn refuse_wal(path: &Path) -> Result<FileId, StoreError> {
 
 /// Closes the gap between the header read and the SQLite open: the path must still name the
 /// same file, and SQLite must not report WAL before any setting changes the journal mode.
-fn same_file_no_wal(conn: &Connection, path: &Path, before: FileId) -> Result<(), StoreError> {
+pub(crate) fn same_file_no_wal(
+    conn: &Connection,
+    path: &Path,
+    before: FileId,
+) -> Result<(), StoreError> {
     if refuse_wal(path)? != before {
         return Err(StoreError::File("the file changed while it was opened"));
     }
@@ -118,7 +122,7 @@ pub(crate) fn harden(conn: &Connection) -> Result<(), StoreError> {
 }
 
 /// The writer settings of sections 8 and 10, checked after they are set.
-fn writer_settings(conn: &Connection) -> Result<(), StoreError> {
+pub(crate) fn writer_settings(conn: &Connection) -> Result<(), StoreError> {
     run_pragma(conn, "PRAGMA journal_mode = DELETE")?;
     run_pragma(conn, "PRAGMA synchronous = FULL")?;
     run_pragma(conn, "PRAGMA secure_delete = ON")?;
