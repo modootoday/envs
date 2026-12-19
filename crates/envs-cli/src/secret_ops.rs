@@ -12,12 +12,12 @@ use envs_core::rules::{valid_secret_name, valid_set_name, valid_time};
 use envs_crypto::hex;
 use envs_crypto::kdf::sha256;
 use envs_store::read::{aliases, find};
-use envs_store::{PutOptions, ReadError, Selector, Session, Unlock};
+use envs_store::{PutOptions, Selector, Session, Unlock};
 
 use crate::args::Env;
 use crate::catalog::{
-    CommonOpts, consume_common_flag, current_timestamp, load_optional_profile, open_session,
-    open_trust_store, report_read_error, report_store_error, resolve_catalog_path,
+    CommonOpts, consume_common_flag, current_timestamp, load_optional_profile, load_secret_aliases,
+    open_session, open_trust_store, report_read_error, report_store_error, resolve_catalog_path,
     resolve_set_name, unlock_resolved_identity,
 };
 use crate::secret;
@@ -219,11 +219,11 @@ pub fn run_set(
         Err(code) => return code,
     };
     let set_name = resolve_set_name(parsed.common.set.as_deref(), &profile);
-    let existing_aliases =
-        match load_existing_aliases(&session, key.identity(), &set_name, name, err) {
-            Ok(m) => m,
-            Err(code) => return code,
-        };
+    let existing_aliases = match load_secret_aliases(&session, key.identity(), &set_name, name, err)
+    {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
 
     let Some(value) = secret::read("Secret value: ", env.terminal, input, err) else {
         let _ = writeln!(err, "envs: no secret value was given");
@@ -257,25 +257,6 @@ pub fn run_set(
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
-}
-
-fn load_existing_aliases(
-    session: &Session,
-    id: &envs_crypto::identity::Identity,
-    set_name: &str,
-    name: &str,
-    err: &mut impl Write,
-) -> Result<BTreeMap<String, u64>, ExitCode> {
-    match session.keys(Unlock::Identity(id)) {
-        Ok(access) => match find(session.state(), &access, set_name, name) {
-            Ok((_, sec)) => {
-                aliases(session.state(), &access, sec).map_err(|e| report_read_error(err, &e))
-            }
-            Err(ReadError::NoSuchSecret) => Ok(BTreeMap::new()),
-            Err(e) => Err(report_read_error(err, &e)),
-        },
-        Err(e) => Err(report_read_error(err, &e)),
-    }
 }
 
 #[derive(Debug, Default)]

@@ -616,6 +616,8 @@ version = "1.0.0-alpha.0"
 dependencies = [
  "envs-core",
  "envs-crypto",
+ "envs-ingest",
+ "envs-lua",
  "envs-store",
  "keyring",
  "keyring-core",
