@@ -25,6 +25,36 @@ const sources = {
   e12: readFileSync(`${pkg('dotenv-expand-12.0.2')}/lib/main.js`, 'utf8'),
   e13: readFileSync(`${pkg('dotenv-expand-13.0.0')}/lib/main.js`, 'utf8'),
 };
+const initScripts = Object.fromEntries(
+  Object.entries(sources).map(([mode, code]) => [
+    mode,
+    new vm.Script(
+      `var process = { env: {} }; var module = { exports: {} }; var exports = module.exports;
+       (function () { ${code}\n })();
+       var __expand = module.exports.expand;
+       for (const k of Object.keys(__env)) process.env[k] = __env[k];
+       var __processEnv = process.env;`,
+    ),
+  ]),
+);
+const expandScripts = {
+  e10: new vm.Script(
+    `(function () {
+       const o = {};
+       for (const [k, v] of __pairs) o[k] = v;
+       __expand({ parsed: o });
+       return JSON.stringify(Object.entries(o));
+     })()`,
+  ),
+  other: new vm.Script(
+    `(function () {
+       const o = {};
+       for (const [k, v] of __pairs) o[k] = v;
+       __expand({ parsed: o, processEnv: __processEnv });
+       return JSON.stringify(Object.entries(o));
+     })()`,
+  ),
+};
 const dc = await import(pathToFileURL(`${work}/dc/variableSubstitution.ts`).href);
 
 const text = (hex) => Buffer.from(hex, 'hex').toString();
@@ -118,30 +148,13 @@ function runExpand(c) {
   const env = c.env || {};
   const ctx = vm.createContext({ __env: env });
   // A fresh module per case, with process.env a plain object of this realm.
-  vm.runInContext(
-    `var process = { env: {} }; var module = { exports: {} }; var exports = module.exports;
-     (function () { ${sources[c.mode]}\n })();
-     var __expand = module.exports.expand;
-     for (const k of Object.keys(__env)) process.env[k] = __env[k];
-     var __processEnv = process.env;`,
-    ctx,
-  );
+  initScripts[c.mode].runInContext(ctx);
+  const script = c.mode === 'e10' ? expandScripts.e10 : expandScripts.other;
   const units = [];
   for (const f of c.files) {
     ctx.__pairs = Object.entries(dotenv.parse(text(f)));
     try {
-      const out = vm.runInContext(
-        `(function () {
-           const o = {};
-           for (const [k, v] of __pairs) o[k] = v;
-           const opts = { parsed: o };
-           if (${JSON.stringify(c.mode)} !== 'e10') opts.processEnv = __processEnv;
-           __expand(opts);
-           return JSON.stringify(Object.entries(o));
-         })()`,
-        ctx,
-        { timeout: c.timeout || 250 },
-      );
+      const out = script.runInContext(ctx, { timeout: c.timeout || 250 });
       units.push(Object.fromEntries(JSON.parse(out)));
     } catch (e) {
       const timeout = e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT';

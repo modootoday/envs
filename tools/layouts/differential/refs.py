@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Clients of the pinned reference readers that setup builds or pulls."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import shutil
@@ -8,7 +9,7 @@ import subprocess
 import sys
 
 import judge
-from common import BIN, PINS, REF, WORK, hx, node_cmd, run_lines, unhx, user
+from common import BIN, PINS, REF, WORK, chunks, hx, node_cmd, run_lines, unhx, user
 
 # Dialect read modes of the Go harness.
 GO_DIALECTS = {"compose": "compose", "compose-raw": "compose-raw", "direnv-dotenv": "direnv-dotenv"}
@@ -50,7 +51,7 @@ def systemd(inputs):
     return out
 
 
-def node(requests, retry_timeouts=False):
+def node(requests, retry_timeouts=False, retry_mask=None, heap_mb=768):
     """requests for tools/layouts/node/reference.mjs; file fields are given as bytes."""
     def enc(r):
         r = dict(r)
@@ -61,17 +62,26 @@ def node(requests, retry_timeouts=False):
         return json.dumps(r)
 
     lines = [enc(r) for r in requests]
-    res = _node_batch(lines)
+    res = _node_batch(lines, heap_mb=heap_mb)
     if retry_timeouts:
         # A loaded runner can push a finite run past the short vm timeout: give those cases
-        # 1.5 s each in a second batch.
-        again = [i for i, r in enumerate(res) if r.get("error") == "timeout"]
-        for i, r in zip(again, _node_batch([json.dumps(dict(json.loads(lines[i]), timeout=1500)) for i in again])):
-            res[i] = r
+        # 1.5 s each in a second batch (skipping cases envs already refused).
+        again = [
+            i
+            for i, r in enumerate(res)
+            if r.get("error") == "timeout" and (retry_mask is None or retry_mask[i])
+        ]
+        if again:
+            retried = _node_batch(
+                [json.dumps(dict(json.loads(lines[i]), timeout=1500)) for i in again],
+                heap_mb=heap_mb,
+            )
+            for i, r in zip(again, retried):
+                res[i] = r
     return res
 
 
-def _node_batch(lines):
+def _run_node_chunk(lines, heap_mb=768):
     """Runs requests through one node process at a time. dotenv-expand can grow a string
     past the heap cap before the vm timeout fires (a $& replacement doubles the value each
     pass); node then dies, so the case it was on is recorded as not finishing (error oom)
@@ -80,7 +90,7 @@ def _node_batch(lines):
     pending = list(lines)
     while pending:
         part = pending[:2000]
-        p = subprocess.run(node_cmd(), input="".join(l + "\n" for l in part), capture_output=True, text=True,
+        p = subprocess.run(node_cmd(heap_mb=heap_mb), input="".join(l + "\n" for l in part), capture_output=True, text=True,
                            encoding="utf-8", errors="surrogateescape", timeout=7200)
         out = [json.loads(l) for l in p.stdout.split("\n") if l.strip()]
         if p.returncode == 0 and len(out) == len(part):
@@ -95,6 +105,18 @@ def _node_batch(lines):
         res += out + [{"ok": False, "error": "oom"}]
         pending = pending[len(out) + 1:]
     return res
+
+
+def _node_batch(lines, heap_mb=768):
+    batches = list(chunks(list(lines), 500))
+    if not batches:
+        return []
+    if len(batches) == 1:
+        return _run_node_chunk(batches[0], heap_mb=heap_mb)
+    workers = min(4, max(1, os.cpu_count() or 1), len(batches))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(lambda b: _run_node_chunk(b, heap_mb=heap_mb), batches))
+    return [item for sub in results for item in sub]
 
 
 # env_diff.go IgnoredKeys and prefixes, plus what rc.go Load overwrites afterwards.
@@ -178,18 +200,23 @@ def envrc(cases, jobs=None):
     return out
 
 
-def expansion(stage, cases):
+def expansion(stage, cases, retry_mask=None):
     """Reference results for expansion cases ({stage, inputs, env, host, idLabels}); None where
     the stage has no reference."""
     reqs = judge.expansion_requests(stage, cases)
+    heap_mb = 256 if stage in judge.JS_MODE else 768
     res = [None] * len(cases)
-    for kind, call in (("go", lambda r: go(r)), ("node", lambda r: node(r, retry_timeouts=True))):
+    for kind, call in (
+        ("go", lambda r, _m: go(r)),
+        ("node", lambda r, m: node(r, retry_timeouts=True, retry_mask=m, heap_mb=heap_mb)),
+    ):
         idx = [i for i, (k, _) in enumerate(reqs) if k == kind]
         if idx:
-            for i, r in zip(idx, call([reqs[i][1] for i in idx])):
+            sub_mask = [retry_mask[i] for i in idx] if retry_mask is not None else None
+            for i, r in zip(idx, call([reqs[i][1] for i in idx], sub_mask)):
                 res[i] = r
     if stage == "dotenv-expand-13":
         # 12.0.2 ships the same lib/main.js; run it too so the alias is measured, not assumed.
-        twelve = node([dict(r, mode="e12") for _, r in reqs], retry_timeouts=True)
+        twelve = node([dict(r, mode="e12") for _, r in reqs], retry_timeouts=True, retry_mask=retry_mask, heap_mb=heap_mb)
         res = [r if r == r12 else {"ok": False, "error": "12-differs"} for r, r12 in zip(res, twelve)]
     return res

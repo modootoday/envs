@@ -205,7 +205,8 @@ def expansion(stage, count, seed):
         if c.get("idLabels"):
             c["host"] = dict(c["host"], devcontainerId=judge.devcontainer_id(c["idLabels"]))
     ours = probe.expand(cases)
-    theirs = refs.expansion(stage, cases)
+    retry_mask = [o["ok"] for o in ours]
+    theirs = refs.expansion(stage, cases, retry_mask=retry_mask)
     t = Tally()
     for c, o, r in zip(cases, ours, theirs):
         if o["ok"]:
