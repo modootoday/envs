@@ -266,9 +266,10 @@ fn load_existing_aliases(
     name: &str,
     err: &mut impl Write,
 ) -> Result<BTreeMap<String, u64>, ExitCode> {
-    let access = session
-        .keys(Unlock::Identity(id))
-        .map_err(|e| report_read_error(err, &e))?;
+    let access = match session.keys(Unlock::Identity(id)) {
+        Ok(a) => a,
+        Err(e) => return Err(report_read_error(err, &e)),
+    };
     match find(session.state(), &access, set_name, name) {
         Ok((_, sec)) => {
             aliases(session.state(), &access, sec).map_err(|e| report_read_error(err, &e))
@@ -582,9 +583,10 @@ fn load_rollback_aliases(
     target_ver: u64,
     err: &mut impl Write,
 ) -> Result<BTreeMap<String, u64>, ExitCode> {
-    let access = session
-        .keys(Unlock::Identity(id))
-        .map_err(|e| report_read_error(err, &e))?;
+    let access = match session.keys(Unlock::Identity(id)) {
+        Ok(a) => a,
+        Err(e) => return Err(report_read_error(err, &e)),
+    };
     let (_, secret_rec) =
         find(session.state(), &access, set_name, name).map_err(|e| report_read_error(err, &e))?;
     let Some(ver) = secret_rec.version(target_ver) else {
