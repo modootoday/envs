@@ -16,9 +16,9 @@ use envs_store::{PutOptions, ReadError, Selector, Session, Unlock};
 
 use crate::args::Env;
 use crate::catalog::{
-    CommonOpts, consume_common_flag, current_timestamp, load_optional_profile, open_catalog_access,
-    open_session, open_trust_store, report_store_error, resolve_catalog_path, resolve_set_name,
-    unlock_resolved_identity,
+    CommonOpts, consume_common_flag, current_timestamp, load_optional_profile, open_session,
+    open_trust_store, report_read_error, report_store_error, resolve_catalog_path,
+    resolve_set_name, unlock_resolved_identity,
 };
 use crate::secret;
 
@@ -266,17 +266,15 @@ fn load_existing_aliases(
     name: &str,
     err: &mut impl Write,
 ) -> Result<BTreeMap<String, u64>, ExitCode> {
-    let keys = open_catalog_access(session, id, err)?;
-    match find(session.state(), &keys, set_name, name) {
-        Ok((_, sec)) => aliases(session.state(), &keys, sec).map_err(|e| {
-            let _ = writeln!(err, "envs: {e}");
-            ExitCode::FAILURE
-        }),
-        Err(ReadError::NoSuchSecret) => Ok(BTreeMap::new()),
-        Err(e) => {
-            let _ = writeln!(err, "envs: {e}");
-            Err(ExitCode::FAILURE)
+    let access = session
+        .keys(Unlock::Identity(id))
+        .map_err(|e| report_read_error(err, &e))?;
+    match find(session.state(), &access, set_name, name) {
+        Ok((_, sec)) => {
+            aliases(session.state(), &access, sec).map_err(|e| report_read_error(err, &e))
         }
+        Err(ReadError::NoSuchSecret) => Ok(BTreeMap::new()),
+        Err(e) => Err(report_read_error(err, &e)),
     }
 }
 
@@ -436,25 +434,19 @@ pub fn run_history(
         Ok(s) => s,
         Err(code) => return code,
     };
-    let keys = match open_catalog_access(&session, key.identity(), err) {
-        Ok(k) => k,
-        Err(code) => return code,
+    let access = match session.keys(Unlock::Identity(key.identity())) {
+        Ok(a) => a,
+        Err(e) => return report_read_error(err, &e),
     };
     let set_name = resolve_set_name(parsed.common.set.as_deref(), &profile);
     let name = parsed.name.as_deref().unwrap_or_default();
-    let (_, secret_rec) = match find(session.state(), &keys, &set_name, name) {
+    let (_, secret_rec) = match find(session.state(), &access, &set_name, name) {
         Ok(found) => found,
-        Err(e) => {
-            let _ = writeln!(err, "envs: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return report_read_error(err, &e),
     };
-    let alias_map = match aliases(session.state(), &keys, secret_rec) {
+    let alias_map = match aliases(session.state(), &access, secret_rec) {
         Ok(a) => a,
-        Err(e) => {
-            let _ = writeln!(err, "envs: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return report_read_error(err, &e),
     };
     let mut by_ver: BTreeMap<u64, Vec<&str>> = BTreeMap::new();
     for (alias, ver) in &alias_map {
@@ -590,11 +582,11 @@ fn load_rollback_aliases(
     target_ver: u64,
     err: &mut impl Write,
 ) -> Result<BTreeMap<String, u64>, ExitCode> {
-    let keys = open_catalog_access(session, id, err)?;
-    let (_, secret_rec) = find(session.state(), &keys, set_name, name).map_err(|e| {
-        let _ = writeln!(err, "envs: {e}");
-        ExitCode::FAILURE
-    })?;
+    let access = session
+        .keys(Unlock::Identity(id))
+        .map_err(|e| report_read_error(err, &e))?;
+    let (_, secret_rec) =
+        find(session.state(), &access, set_name, name).map_err(|e| report_read_error(err, &e))?;
     let Some(ver) = secret_rec.version(target_ver) else {
         let _ = writeln!(err, "envs: version {target_ver} does not exist");
         return Err(ExitCode::FAILURE);
@@ -606,10 +598,7 @@ fn load_rollback_aliases(
         );
         return Err(ExitCode::FAILURE);
     }
-    aliases(session.state(), &keys, secret_rec).map_err(|e| {
-        let _ = writeln!(err, "envs: {e}");
-        ExitCode::FAILURE
-    })
+    aliases(session.state(), &access, secret_rec).map_err(|e| report_read_error(err, &e))
 }
 
 fn parse_version_arg(next: Option<String>) -> Result<u64, String> {

@@ -4,12 +4,13 @@
 use std::io::{BufRead, Write};
 use std::process::{Command, ExitCode};
 
+use envs_store::Unlock;
 use zeroize::Zeroizing;
 
 use crate::args::Env;
 use crate::catalog::{
     CommonOpts, ResolvedSecret, consume_common_flag, current_timestamp, load_optional_profile,
-    open_catalog_access, open_session, resolve_catalog_path, resolve_set_name, resolve_set_secrets,
+    open_session, report_read_error, resolve_catalog_path, resolve_set_name, resolve_set_secrets,
     unlock_resolved_identity,
 };
 
@@ -73,18 +74,15 @@ pub fn run(
         Err(code) => return code,
     };
     let pairs = {
-        let keys = match open_catalog_access(&session, key.identity(), err) {
-            Ok(k) => k,
-            Err(code) => return code,
+        let access = match session.keys(Unlock::Identity(key.identity())) {
+            Ok(a) => a,
+            Err(e) => return report_read_error(err, &e),
         };
         let set_name = resolve_set_name(parsed.common.set.as_deref(), &profile);
         let raw_entries =
-            match resolve_set_secrets(&session, &keys, &set_name, &current_timestamp()) {
+            match resolve_set_secrets(&session, &access, &set_name, &current_timestamp()) {
                 Ok(entries) => entries,
-                Err(e) => {
-                    let _ = writeln!(err, "envs: {e}");
-                    return ExitCode::FAILURE;
-                }
+                Err(e) => return report_read_error(err, &e),
             };
         match validate_env_pairs(raw_entries, err) {
             Ok(validated) => validated,

@@ -7,13 +7,12 @@ use std::process::ExitCode;
 
 use envs_core::op::State;
 use envs_core::rules::valid_time;
-use envs_crypto::identity::Identity;
 use envs_crypto::provider::IdentityKey;
 use envs_crypto::v5::{self, SetEpoch};
 use envs_crypto::{hex, random};
 use envs_store::ids::now;
 use envs_store::read::{aliases, open_version};
-use envs_store::{Keys, ReadError, Session, StoreError, TrustStore, Unlock};
+use envs_store::{Keys, ReadError, Session, StoreError, TrustStore};
 use zeroize::Zeroizing;
 
 use crate::args::Env;
@@ -445,19 +444,10 @@ pub fn resolve_set_secrets(
     Ok(entries)
 }
 
-/// Unlocks catalog access for an unlocked `Identity`.
-pub fn open_catalog_access<'s>(
-    session: &'s Session,
-    id: &Identity,
-    err: &mut impl Write,
-) -> Result<Keys<'s>, ExitCode> {
-    match session.keys(Unlock::Identity(id)) {
-        Ok(access) => Ok(access),
-        Err(e) => {
-            let _ = writeln!(err, "envs: {e}");
-            Err(ExitCode::FAILURE)
-        }
-    }
+/// Prints a typed read error without ever leaking secret bytes.
+pub fn report_read_error(err: &mut impl Write, e: &ReadError) -> ExitCode {
+    let _ = writeln!(err, "envs: {e}");
+    ExitCode::FAILURE
 }
 
 /// Prints a typed store error without ever leaking secret bytes.
