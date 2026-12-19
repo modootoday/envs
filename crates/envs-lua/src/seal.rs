@@ -1,7 +1,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use crypto_box::PublicKey;
-use crypto_box::aead::OsRng;
+use dryoc::classic::crypto_box::crypto_box_seal;
+use dryoc::constants::CRYPTO_BOX_SEALBYTES;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -84,11 +84,11 @@ pub(crate) fn seal_github_actions(
         return Err(SandboxError::InvalidPublicKey);
     }
 
-    let recipient = PublicKey::from(pk_bytes);
-    let sealed = Zeroizing::new(
-        recipient
-            .seal(&mut OsRng, plaintext)
-            .map_err(|_| SandboxError::SealFailed)?,
-    );
+    let out_len = plaintext
+        .len()
+        .checked_add(CRYPTO_BOX_SEALBYTES)
+        .ok_or(SandboxError::SealFailed)?;
+    let mut sealed = Zeroizing::new(vec![0u8; out_len]);
+    crypto_box_seal(&mut sealed, plaintext, &pk_bytes).map_err(|_| SandboxError::SealFailed)?;
     Ok(STANDARD.encode(sealed.as_slice()))
 }

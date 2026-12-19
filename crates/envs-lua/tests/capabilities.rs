@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use crypto_box::SecretKey;
-use crypto_box::aead::OsRng;
+use dryoc::classic::crypto_box::{crypto_box_keypair, crypto_box_seal_open};
+use dryoc::constants::CRYPTO_BOX_SEALBYTES;
 use envs_ingest::Dialect;
 use envs_ingest::profile::{Merge, Rank};
 use envs_lua::{
@@ -243,8 +243,8 @@ fn secret_ref_cannot_be_replayed_across_stores() {
 
 #[test]
 fn seal_github_actions_round_trips_and_rejects_weak_keys() {
-    let recipient_sk = SecretKey::generate(&mut OsRng);
-    let recipient_pk_b64 = STANDARD.encode(recipient_sk.public_key().as_bytes());
+    let (public_key, secret_key) = crypto_box_keypair();
+    let recipient_pk_b64 = STANDARD.encode(public_key);
 
     let ctx = HostContext::new().with_secrets(store_with_fake_secrets());
     let script = format!(
@@ -262,8 +262,8 @@ fn seal_github_actions_round_trips_and_rejects_weak_keys() {
     let sealed_bytes = STANDARD.decode(&sealed_b64).expect("valid base64");
     assert_eq!(sealed_bytes.len(), 48 + FAKE_MARKER.len());
 
-    let unsealed = recipient_sk
-        .unseal(&sealed_bytes)
+    let mut unsealed = vec![0u8; sealed_bytes.len() - CRYPTO_BOX_SEALBYTES];
+    crypto_box_seal_open(&mut unsealed, &sealed_bytes, &public_key, &secret_key)
         .expect("recipient secret key unseals ciphertext");
     assert_eq!(unsealed, FAKE_MARKER.as_bytes());
 
