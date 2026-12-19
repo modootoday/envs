@@ -445,16 +445,19 @@ pub fn resolve_set_secrets(
     Ok(entries)
 }
 
-/// Convenience helper for unlocking `Keys` for an unlocked `Identity`.
-pub fn keys_for<'s>(
+/// Unlocks catalog access for an unlocked `Identity`.
+pub fn open_catalog_access<'s>(
     session: &'s Session,
     id: &Identity,
     err: &mut impl Write,
 ) -> Result<Keys<'s>, ExitCode> {
-    session.keys(Unlock::Identity(id)).map_err(|e| {
-        let _ = writeln!(err, "envs: {e}");
-        ExitCode::FAILURE
-    })
+    match session.keys(Unlock::Identity(id)) {
+        Ok(access) => Ok(access),
+        Err(e) => {
+            let _ = writeln!(err, "envs: {e}");
+            Err(ExitCode::FAILURE)
+        }
+    }
 }
 
 /// Prints a typed store error without ever leaking secret bytes.

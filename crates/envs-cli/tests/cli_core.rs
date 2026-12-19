@@ -213,7 +213,7 @@ fn verify_run_and_doctor_and_logout(state_dir: &Path) {
     #[cfg(windows)]
     let run_out = run_envs(
         state_dir,
-        &["run", "--", "cmd", "/c", "echo %API_TOKEN%|%ENVS_KEK%"],
+        &["run", "--", "cmd", "/c", "echo %API_TOKEN%:%ENVS_KEK%"],
         "",
         &[("ENVS_KEK", "should-be-stripped")],
     );

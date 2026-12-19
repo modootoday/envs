@@ -16,7 +16,7 @@ use envs_store::{PutOptions, ReadError, Selector, Session, Unlock};
 
 use crate::args::Env;
 use crate::catalog::{
-    CommonOpts, consume_common_flag, current_timestamp, keys_for, load_optional_profile,
+    CommonOpts, consume_common_flag, current_timestamp, load_optional_profile, open_catalog_access,
     open_session, open_trust_store, report_store_error, resolve_catalog_path, resolve_set_name,
     unlock_resolved_identity,
 };
@@ -266,7 +266,7 @@ fn load_existing_aliases(
     name: &str,
     err: &mut impl Write,
 ) -> Result<BTreeMap<String, u64>, ExitCode> {
-    let keys = keys_for(session, id, err)?;
+    let keys = open_catalog_access(session, id, err)?;
     match find(session.state(), &keys, set_name, name) {
         Ok((_, sec)) => aliases(session.state(), &keys, sec).map_err(|e| {
             let _ = writeln!(err, "envs: {e}");
@@ -436,7 +436,7 @@ pub fn run_history(
         Ok(s) => s,
         Err(code) => return code,
     };
-    let keys = match keys_for(&session, key.identity(), err) {
+    let keys = match open_catalog_access(&session, key.identity(), err) {
         Ok(k) => k,
         Err(code) => return code,
     };
@@ -590,7 +590,7 @@ fn load_rollback_aliases(
     target_ver: u64,
     err: &mut impl Write,
 ) -> Result<BTreeMap<String, u64>, ExitCode> {
-    let keys = keys_for(session, id, err)?;
+    let keys = open_catalog_access(session, id, err)?;
     let (_, secret_rec) = find(session.state(), &keys, set_name, name).map_err(|e| {
         let _ = writeln!(err, "envs: {e}");
         ExitCode::FAILURE

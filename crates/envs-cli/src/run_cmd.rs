@@ -8,9 +8,9 @@ use zeroize::Zeroizing;
 
 use crate::args::Env;
 use crate::catalog::{
-    CommonOpts, ResolvedSecret, consume_common_flag, current_timestamp, keys_for,
-    load_optional_profile, open_session, resolve_catalog_path, resolve_set_name,
-    resolve_set_secrets, unlock_resolved_identity,
+    CommonOpts, ResolvedSecret, consume_common_flag, current_timestamp, load_optional_profile,
+    open_catalog_access, open_session, resolve_catalog_path, resolve_set_name, resolve_set_secrets,
+    unlock_resolved_identity,
 };
 
 pub const USAGE: &str = "Usage: envs run [--set <set>] [--catalog <path>] [--identity <src>] \
@@ -73,7 +73,7 @@ pub fn run(
         Err(code) => return code,
     };
     let pairs = {
-        let keys = match keys_for(&session, key.identity(), err) {
+        let keys = match open_catalog_access(&session, key.identity(), err) {
             Ok(k) => k,
             Err(code) => return code,
         };
