@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 envs-core = { path = "../envs-core" }
+envs-crypto = { path = "../envs-crypto" }
+subtle = "=2.6.1"
 
 [lints]
 workspace = true

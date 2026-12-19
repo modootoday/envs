@@ -1,4 +1,6 @@
-//! Reference hub server for envs: stores and relays ciphertext only. Arrives in phase P7.
+//! Reference hub server for envs: stores and relays ciphertext only.
+
+pub mod protocol;
 
 /// Version of the envs engine this crate was built with.
 #[must_use]
