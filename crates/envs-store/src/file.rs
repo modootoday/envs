@@ -426,27 +426,54 @@ impl Catalog {
         if !expect.rejected.is_empty() {
             tx.execute("DELETE FROM log WHERE seq >= ?1", params![seq])?;
         }
-        tx.execute(
-            "INSERT INTO log (seq, entry, sig) VALUES (?1, ?2, ?3)",
-            params![seq, &row.entry, &row.sig[..]],
-        )?;
-        for (hash, bytes) in &extra.blobs {
-            tx.execute(
-                "INSERT INTO blobs (hash, bytes) VALUES (?1, ?2)",
-                params![&hash[..], bytes],
-            )?;
+        apply_one(&tx, seq, row, extra)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Appends an ordered non-empty batch of entries with their blobs and deletions in one
+    /// atomic `BEGIN IMMEDIATE` transaction after checking `expect`.
+    ///
+    /// # Errors
+    /// `Input` for empty or non-contiguous sequences, `Conflict` when the log moved, `File` when
+    /// read-only, or SQLite errors (rolling back every item on failure).
+    pub fn append_batch(
+        &mut self,
+        items: &[(LogRow, Append<'_>)],
+        expect: &Expect,
+    ) -> Result<(), StoreError> {
+        if !self.writable {
+            return Err(StoreError::File("the catalog file is read-only"));
         }
-        for hash in &extra.delete_blobs {
-            tx.execute("DELETE FROM blobs WHERE hash = ?1", params![&hash[..]])?;
-            // Checked before commit, so any error here means nothing landed.
-            let left: i64 = tx.query_row(
-                "SELECT count(*) FROM blobs WHERE hash = ?1",
-                params![&hash[..]],
-                |r| r.get(0),
-            )?;
-            if left != 0 {
-                return Err(StoreError::File("a destroyed blob is still in the file"));
+        if items.is_empty() {
+            return Err(StoreError::Input("the batch is empty"));
+        }
+        let mut seq_nums = Vec::with_capacity(items.len());
+        let mut next_seq = expect
+            .head_seq
+            .checked_add(1)
+            .ok_or(StoreError::Input("sequence overflow"))?;
+        for (row, _) in items {
+            if row.seq != next_seq {
+                return Err(StoreError::Input(
+                    "batch row does not follow expected contiguous sequence",
+                ));
             }
+            seq_nums
+                .push(i64::try_from(row.seq).map_err(|_| StoreError::Input("sequence too large"))?);
+            next_seq = next_seq
+                .checked_add(1)
+                .ok_or(StoreError::Input("sequence overflow"))?;
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        check_expected(&tx, expect)?;
+        if !expect.rejected.is_empty() {
+            tx.execute("DELETE FROM log WHERE seq >= ?1", params![seq_nums[0]])?;
+        }
+        for ((row, extra), seq) in items.iter().zip(seq_nums) {
+            apply_one(&tx, seq, row, extra)?;
         }
         tx.commit()?;
         Ok(())
@@ -468,9 +495,40 @@ impl Catalog {
     }
 }
 
+fn apply_one(
+    tx: &Connection,
+    seq: i64,
+    row: &LogRow,
+    extra: &Append<'_>,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO log (seq, entry, sig) VALUES (?1, ?2, ?3)",
+        params![seq, &row.entry, &row.sig[..]],
+    )?;
+    for (hash, bytes) in &extra.blobs {
+        tx.execute(
+            "INSERT INTO blobs (hash, bytes) VALUES (?1, ?2)",
+            params![&hash[..], bytes],
+        )?;
+    }
+    for hash in &extra.delete_blobs {
+        tx.execute("DELETE FROM blobs WHERE hash = ?1", params![&hash[..]])?;
+        // Checked before commit, so any error here means nothing landed.
+        let left: i64 = tx.query_row(
+            "SELECT count(*) FROM blobs WHERE hash = ?1",
+            params![&hash[..]],
+            |r| r.get(0),
+        )?;
+        if left != 0 {
+            return Err(StoreError::File("a destroyed blob is still in the file"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Connection, FileId, same_file_no_wal};
+    use super::{Append, Catalog, Connection, Expect, FileId, LogRow, same_file_no_wal};
 
     fn scratch(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -505,6 +563,35 @@ mod tests {
         assert_eq!(mode, "wal");
         assert!(same_file_no_wal(&conn_a, &a, id_a).is_err());
         drop((conn_a, conn_b));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_batch_rolls_back_atomically_on_second_item_error() {
+        let dir = scratch("batch-rollback");
+        let db = dir.join("cat.sqlite");
+        let cat_id = [0x77u8; 16];
+        let mut catalog = Catalog::create(&db, &cat_id).unwrap();
+        let h1 = [0x11u8; 32];
+        let r1 = LogRow {
+            seq: 1,
+            entry: b"entry-1".to_vec(),
+            sig: [0x21u8; 64],
+        };
+        let r2 = LogRow {
+            seq: 2,
+            entry: b"entry-2".to_vec(),
+            sig: [0x22u8; 64],
+        };
+        let mut a1 = Append::default();
+        a1.blobs.push((h1, b"blob-one"));
+        let mut a2 = Append::default();
+        a2.blobs.push((h1, b"duplicate-hash-fails-pk"));
+        let err = catalog.append_batch(&[(r1, a1), (r2, a2)], &Expect::default());
+        assert!(err.is_err());
+        assert_eq!(catalog.rows().unwrap(), []);
+        assert!(catalog.blob(&h1).unwrap().is_none());
+        drop(catalog);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

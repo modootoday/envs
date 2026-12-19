@@ -685,9 +685,16 @@ dependencies = [
 name = "envs-server"
 version = "1.0.0-rc.1"
 dependencies = [
+ "base64",
  "envs-core",
  "envs-crypto",
+ "envs-store",
+ "httparse",
+ "rusqlite",
+ "serde",
+ "serde_json",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]

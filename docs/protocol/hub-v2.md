@@ -176,7 +176,7 @@ To prevent unauthenticated storage exhaustion, `POST /v2/catalogs` requires BOTH
 1. Valid `hub-v2-req` identity headers signed by the genesis owner key inside the submitted entry, AND
 2. A valid server registration or entitlement credential (`Authorization: Bearer <registration_token>` or hosted reverse-proxy entitlement assertion validated by the server).
 
-The server decodes the submitted `genesis` CBOR entry using `envs-core` rules, verifies `catalog_id` matches the canonical UUIDv7 inside `genesis`, verifies `seq == 0` and strict signature validity, computes `genesis_hash`, initializes `<data_root>/v2/catalogs/<catalog_id>.sqlite` (3 tables: `meta`, `entries`, `blobs`), and records the catalog in `<data_root>/v2/control.sqlite`. Duplicate genesis for the same `catalog_id` with identical bytes MAY return idempotent success or `409`; conflicting `genesis_hash` MUST return `409`.
+The server decodes the submitted `genesis` CBOR entry using `envs-core` rules, verifies `catalog_id` matches the canonical UUIDv7 inside `genesis`, verifies `seq == 1` and strict signature validity, computes `genesis_hash`, initializes `<data_root>/v2/catalogs/<catalog_id>.sqlite` (3 tables: `meta`, `log`, `blobs`), and records the catalog in `<data_root>/v2/control.sqlite`. Duplicate genesis for the same `catalog_id` with identical bytes MAY return idempotent success or `409`; conflicting `genesis_hash` MUST return `409`.
 
 ### 5.2 Log Append (`POST /v2/catalogs/{id}/entries`)
 
@@ -331,7 +331,7 @@ All server-initiated outbound HTTP requests (OIDC discovery, JWKS retrieval, web
 | --- | --- | --- | --- |
 | `GET /v2/health` | Unauthenticated | Yes | Returns `hub_id`, `hub_origin`, `protocol_version: 2`, active/overlap `hub_keys`. |
 | `POST /v2/catalogs` | Identity + registration/entitlement | No (`402`) | Gated catalog creation from verified genesis CBOR. |
-| `POST /v2/entitlements/refresh` | Dedicated internal/billing secret | Yes | Updates catalog entitlement state; positioned outside `/v2/catalogs/{id}/*` so reverse proxies never strip user auth headers. |
+| `POST /v2/entitlements/refresh` | Dedicated internal/billing secret + catalog owner `hub-v2-req` signature | Yes | Updates catalog entitlement state; positioned outside `/v2/catalogs/{id}/*` so reverse proxies keep internal billing secret distinct from user auth while owner `hub-v2-req` (`catalog_id = None`, `body.catalog_id` in SHA-256 body) prevents cross-tenant pauses. |
 | `GET /v2/catalogs/{id}/head` | Identity member or OIDC | Identity: **Yes** / OIDC: No (`402`) | Current head + signed `hub-v2-receipt`. |
 | `GET /v2/catalogs/{id}/entries` | Identity member or OIDC | Identity: **Yes** / OIDC: No (`402`) | Paginated entries (`?after_seq=&limit=`, max `500`) + `hub-v2-receipt`. |
 | `POST /v2/catalogs/{id}/entries` | Identity writer/owner | No (`402`) | CAS append (`expected_head_seq`/`expected_head_hash`) + atomic blobs + receipt. |
@@ -383,11 +383,11 @@ Error responses MUST return `Content-Type: application/json`:
 
 Hub v2 isolates its persistent state under `<data_root>/v2/` and MUST NOT share SQLite files with legacy v4 storage (`<data_root>/v1/`):
 - `<data_root>/v2/control.sqlite`: catalog registry, entitlement state, schedules, OIDC bindings, webhooks (write-only encrypted secrets), audit log, and persistent control-plane nonces (`WAL` mode, `PRAGMA foreign_keys = ON`).
-- `<data_root>/v2/catalogs/<catalog_id>.sqlite`: strict 3-table catalog database (`meta`, `entries`, `blobs`) matching `docs/format/catalog-v5.md` with `WAL` mode and `PRAGMA secure_delete = ON`.
+- `<data_root>/v2/catalogs/<catalog_id>.sqlite`: strict 3-table catalog database (`meta`, `log`, `blobs`) matching `docs/format/catalog-v5.md` with `journal_mode = DELETE` and `PRAGMA secure_delete = ON`.
 
 When deployed behind a hosted reverse proxy (such as `apps/envs`), `/v2/*` routes directly to the internal `envs-server` listener:
 - The proxy MUST forward `Host` (or canonical origin authority), `X-Envs-Signer`, `X-Envs-Timestamp`, `X-Envs-Nonce`, `X-Envs-Signature`, and `Authorization` without stripping or rewriting signed headers for `/v2/catalogs/*`.
-- `POST /v2/entitlements/refresh` lives outside `/v2/catalogs/*` and authenticates exclusively with an internal shared service credential so user-facing `X-Envs-*` or OIDC headers are never conflated with billing control traffic.
+- `POST /v2/entitlements/refresh` lives outside `/v2/catalogs/*` and requires **both** the internal shared service credential and an active `Role::Owner` `hub-v2-req` Ed25519 signature over `body.catalog_id` (`signing catalog_id` omitted) so neither unprivileged callers nor proxies without user signing authority can pause arbitrary tenants.
 
 ---
 
