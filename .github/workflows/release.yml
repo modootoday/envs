@@ -102,7 +102,16 @@ jobs:
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
       - name: Pack npm packages
-        run: node npm/pack.mjs "${{ needs.plan.outputs.version }}" dist/bin dist/npm
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: node npm/pack.mjs "$VERSION" dist/bin dist/npm
+      - name: Generate Homebrew formula
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          node packaging/homebrew/generate-formula.mjs "$VERSION" dist/archives/SHA256SUMS dist/homebrew/envs.rb --repo "$REPO"
+          ruby -c dist/homebrew/envs.rb
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/npm/tarballs/*.tgz
@@ -126,10 +135,12 @@ jobs:
           out="$(node "$modules/envs/bin/envs.js" --version)"
           echo "$out"
           test "$out" = "envs $VERSION"
+          node "$modules/envs/bin/envs.js" --help > /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dry-run
           path: |
             dist/archives/
             dist/npm/tarballs/
+            dist/homebrew/
           if-no-files-found: error

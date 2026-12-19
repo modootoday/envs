@@ -4,8 +4,8 @@ envs turns the env files a project already has into one end-to-end encrypted cat
 delivers secrets from it to wherever they are needed: local processes, CI, edge workers and
 containers. The server that stores a shared catalog only ever holds ciphertext.
 
-> **Status: 1.0 is being rewritten here.** This repository holds the new Rust engine. It has no
-> release yet. The 0.x line on npm (`@modootoday/envs` 0.1.0 to 0.6.0) is frozen and stays
+> **Status: 1.0.0-rc.1 release candidate in preparation.** This repository holds the Rust 1.0
+> engine and CLI. The 0.x line on npm (`@modootoday/envs` 0.1.0 to 0.6.0) is frozen and stays
 > available under its original license.
 
 ## What 1.0 is for
@@ -21,10 +21,21 @@ containers. The server that stores a shared catalog only ever holds ciphertext.
   engine release.
 - **Self-hostable.** The sync server and its protocol will live in this repository too.
 
+## CLI Commands
+
+- **Profile & core**: `envs login`, `envs init`, `envs set`, `envs get`, `envs history`,
+  `envs rollback`, `envs run -- <cmd>`, `envs doctor`
+- **Access, keys & snapshots**: `envs identity new|pubkey|keychain`, `envs grant`, `envs revoke`,
+  `envs rotate`, `envs backup`, `envs restore`
+- **Ingest, delivery & drift**: `envs load` (`--from` / `--profile`), `envs export`, `envs push`
+  (`local`, `cloudflare-workers`, `github-actions`), `envs status` (`--exit-code`)
+
 ## Install
 
-Not yet. 1.0 will ship as signed binaries through npm (`@modootoday/envs`), GitHub Releases and
-Homebrew, with no runtime to install.
+`1.0.0-rc.1` distribution targets npm (`@modootoday/envs`), GitHub Releases (archives with
+`SHA256SUMS` and Sigstore build provenance attestations), and Homebrew (generated via
+`packaging/homebrew/generate-formula.mjs`). No prebuilt release is published without explicit
+release approval.
 
 ## Contributing
 

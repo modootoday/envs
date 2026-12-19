@@ -35,6 +35,8 @@ jobs:
             git show -s --format=%B "$c" | grep -q '^Signed-off-by: ' || { echo "not signed off: $c"; missing=1; }
           done
           exit "$missing"
+      - name: Homebrew formula generator tests
+        run: node --test packaging/homebrew/generate-formula.test.mjs
 
   lint:
     runs-on: ubuntu-24.04
