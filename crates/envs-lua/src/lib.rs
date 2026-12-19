@@ -1,4 +1,22 @@
-//! The Luau host that runs envs connectors and layout profiles. Arrives in phase P5.
+//! Sandboxed Luau host (with Lua 5.4 fallback) for envs connectors and layout profiles.
+
+#[cfg(all(feature = "luau", feature = "lua54"))]
+compile_error!("features `luau` and `lua54` are mutually exclusive; pick one runtime");
+
+#[cfg(not(any(feature = "luau", feature = "lua54")))]
+compile_error!("one of features `luau` or `lua54` must be enabled for envs-lua");
+
+mod config;
+mod digest;
+mod error;
+mod value;
+mod vm;
+
+pub use config::SandboxConfig;
+pub use digest::{ScriptDigest, ScriptSource, ScriptTrust};
+pub use error::SandboxError;
+pub use value::LuaValue;
+pub use vm::{EvalOutcome, Sandbox};
 
 /// Version of the envs engine this crate was built with.
 #[must_use]

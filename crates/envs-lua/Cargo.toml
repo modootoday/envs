@@ -8,8 +8,16 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = ["luau"]
+luau = ["mlua/luau"]
+lua54 = ["mlua/lua54", "mlua/vendored"]
+
 [dependencies]
 envs-core = { path = "../envs-core" }
+mlua = { version = "=0.12.3", default-features = false, features = ["error-send"] }
+sha2 = "=0.11.3"
+subtle = "=2.6.1"
 
 [lints]
 workspace = true
