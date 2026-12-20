@@ -6,6 +6,15 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.0.0] - 2026-12-20
+
+General Availability release of `envs` 1.0 under the Apache License 2.0, completing the clean-room Rust implementation across CLI, Catalog v5, Hub v2, and release packaging:
+
+- **Catalog v5 & CLI (`envs-cli`, `envs-store`, `envs-crypto`, `envs-core`)**: Signed hash-chained SQLite catalog log (`XChaCha20-Poly1305`, HKDF, Argon2id, HPKE recipient wraps, strict Ed25519), v1 identity files with OS keychain support, full CLI suite (`login`, `init`, `set`, `get`, `history`, `rollback`, `run`, `doctor`, `identity`, `grant`, `revoke`, `rotate`, `backup`, `restore`, `load`, `export`, `push`, `status`), and verified v4 import (`envs import v4`).
+- **Luau Connector Host (`envs-lua`) & Ingest (`envs-ingest`)**: Budgeted Luau sandbox with HTTPS-only SSRF/DNS-rebinding defenses, `cloudflare-workers.luau`, `github-actions.luau`, `local.luau`, local `PushLedger` drift detection, and reference-tested file layout/expansion dialects.
+- **Hub v2 & Server (`envs-server`)**: Signed Hub v2 catalog/entries/head HTTP & SQLite server, internal state snapshot/hydrate endpoints for stateless container runtimes, OIDC JWKS, SSRF-hardened webhooks, RFC 8628 OAuth Device Flow (`envs hub auth`), and `envs hub <auth|link|push|pull|status|refresh|schedule|oidc|webhook|audit>`.
+- **Distribution & Provenance**: Multi-platform CLI binaries, npm packages (`@modootoday/envs`), Homebrew formula, and `ghcr.io/modootoday/envs-server` with Sigstore build provenance attestations and Ubuntu 22.04 (`GLIBC <= 2.35`, `GLIBCXX <= 3.4.30`) Linux ABI verification.
+
 ## [1.0.0-rc.3] - 2026-12-20
 
 - Linux portability & ABI ceiling gate: build `linux-x64` and `linux-arm64` release binaries in
