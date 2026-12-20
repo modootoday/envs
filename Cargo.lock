@@ -614,16 +614,25 @@ dependencies = [
 name = "envs-cli"
 version = "1.0.0-rc.1"
 dependencies = [
+ "base64",
  "envs-core",
  "envs-crypto",
  "envs-ingest",
  "envs-lua",
+ "envs-server",
  "envs-store",
+ "httparse",
  "keyring",
  "keyring-core",
  "rpassword",
  "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "security-framework",
+ "serde",
+ "serde_json",
+ "url",
  "zeroize",
 ]
 

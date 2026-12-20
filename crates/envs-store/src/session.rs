@@ -1,10 +1,13 @@
 //! A verified, opened catalog: the section 9.2 open procedure, reads, and the one path
 //! through which every writer appends (section 11).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use envs_core::op::{Entry, Hash, Op, Role, encode_entry};
+use envs_core::op::{Entry, Hash, Op, Role, State, decode_entry, encode_entry};
+use envs_core::rules::valid_sealed_len;
 use envs_crypto::identity::Identity;
+use envs_crypto::kdf::sha256;
 use envs_crypto::v5::{entry_hash, entry_message};
 
 use crate::error::{ReadError, ReplayError, StoreError};
@@ -418,6 +421,145 @@ impl Session {
             })?;
         Ok(row.seq)
     }
+
+    /// Verifies and atomically applies a contiguous batch of pulled remote log entries and
+    /// referenced sealed blobs (`rows` starting at `self.state.head_seq() + 1`).
+    ///
+    /// # Errors
+    /// Returns `StoreError::Replay`, `File`, or `CommittedTrustNotAdvanced` on any tamper or
+    /// missing blob.
+    pub fn apply_remote_batch(
+        &mut self,
+        rows: &[LogRow],
+        blobs: &BTreeMap<Hash, Vec<u8>>,
+    ) -> Result<usize, StoreError> {
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut next = self.state.clone();
+        let mut deletes_per_row: Vec<Vec<Hash>> = Vec::with_capacity(rows.len());
+        let mut puts_per_row: Vec<Vec<(Hash, &[u8])>> = Vec::with_capacity(rows.len());
+        for row in rows {
+            let expected_seq = next
+                .head_seq()
+                .checked_add(1)
+                .ok_or(StoreError::Input("sequence overflow"))?;
+            if row.seq != expected_seq {
+                return Err(StoreError::Replay(ReplayError {
+                    seq: row.seq,
+                    reason: "remote entry sequence does not follow local head",
+                }));
+            }
+            let entry = decode_entry(&row.entry)
+                .map_err(|_| StoreError::File("invalid CBOR in remote catalog entry"))?;
+            let (puts, deletes) = collect_row_blob_ops(&next, &entry.ops, blobs)?;
+            replay::apply(&mut next, row).map_err(StoreError::Replay)?;
+            puts_per_row.push(puts);
+            deletes_per_row.push(deletes);
+        }
+        ensure_live_blobs_supplied(&next, &self.catalog, blobs)?;
+        let items: Vec<(LogRow, Append<'_>)> = rows
+            .iter()
+            .zip(puts_per_row.into_iter().zip(deletes_per_row))
+            .map(|(r, (puts, deletes))| {
+                (
+                    r.clone(),
+                    Append {
+                        blobs: puts,
+                        delete_blobs: deletes,
+                    },
+                )
+            })
+            .collect();
+        let expect = Expect {
+            head_seq: self.state.head_seq(),
+            head_hash: self.state.head_hash(),
+            rejected: self.rejected.clone(),
+        };
+        self.catalog.append_batch(&items, &expect)?;
+        self.rejected.clear();
+        let applied = rows.len();
+        self.state = next;
+        self.trust
+            .advance(
+                &self.state.genesis_hash,
+                (self.state.head_seq(), self.state.head_hash()),
+                &self.state.hashes,
+            )
+            .map_err(|cause| StoreError::CommittedTrustNotAdvanced {
+                seq: self.state.head_seq(),
+                cause: Box::new(cause),
+            })?;
+        Ok(applied)
+    }
+}
+
+type RowBlobOps<'a> = (Vec<(Hash, &'a [u8])>, Vec<Hash>);
+
+fn collect_row_blob_ops<'a>(
+    before: &CatalogState,
+    ops: &[Op],
+    blobs: &'a BTreeMap<Hash, Vec<u8>>,
+) -> Result<RowBlobOps<'a>, StoreError> {
+    let mut puts = Vec::new();
+    let mut deletes = Vec::new();
+    for op in ops {
+        match op {
+            Op::VersionPut {
+                payload_hash,
+                payload_len,
+                ..
+            } => {
+                if let Some(bytes) = blobs.get(payload_hash) {
+                    if sha256(bytes) != *payload_hash
+                        || u64::try_from(bytes.len()).ok() != Some(*payload_len)
+                        || !valid_sealed_len(*payload_len)
+                    {
+                        return Err(StoreError::File(
+                            "remote sealed blob failed integrity or size check",
+                        ));
+                    }
+                    puts.push((*payload_hash, bytes.as_slice()));
+                }
+            }
+            Op::VersionState {
+                secret_id,
+                number,
+                state: State::Destroyed,
+                ..
+            } => {
+                if let Some(ver) = before
+                    .secrets
+                    .get(secret_id)
+                    .and_then(|sec| sec.version(*number))
+                {
+                    deletes.push(ver.payload_hash);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((puts, deletes))
+}
+
+fn ensure_live_blobs_supplied(
+    final_state: &CatalogState,
+    catalog: &Catalog,
+    blobs: &BTreeMap<Hash, Vec<u8>>,
+) -> Result<(), StoreError> {
+    for sec in final_state.secrets.values() {
+        for ver in &sec.versions {
+            if ver.state != State::Destroyed && !blobs.contains_key(&ver.payload_hash) {
+                let exists_locally = catalog.blob(&ver.payload_hash)?.is_some();
+                if !exists_locally {
+                    return Err(StoreError::File(
+                        "missing sealed blob for non-destroyed remote version",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
