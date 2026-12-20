@@ -1,7 +1,7 @@
 //! Route dispatch and HTTP handlers for Hub v2 core API endpoints.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -30,8 +30,9 @@ use crate::protocol::{
 };
 use crate::receipt::{HealthKeyInfo, HubKeyring, SignedReceipt};
 use crate::storage::{
-    CatalogPool, ControlDb, EntitlementLease, IncomingBlob, IncomingEntry, LoadedCatalog,
-    check_member_role, is_blob_in_set_scope, validate_and_commit_batch,
+    CatalogHandle, CatalogPool, ControlDb, EntitlementLease, IncomingBlob, IncomingEntry,
+    check_member_role, hydrate_state_pair, is_blob_in_set_scope, snapshot_state_pair,
+    validate_and_commit_batch,
 };
 use crate::webhooks::WebhookDispatcher;
 
@@ -154,6 +155,20 @@ impl HubApp {
             ("GET", "/v2/health") => self.handle_health(),
             ("POST", "/v2/catalogs") => self.handle_create_catalog(req),
             ("POST", "/v2/entitlements/refresh") => self.handle_refresh_entitlement(req),
+            ("GET", sub) if sub.starts_with("/v2/internal/state/") => {
+                let catalog_id = sub.strip_prefix("/v2/internal/state/").unwrap_or("");
+                if catalog_id.is_empty() || catalog_id.contains('/') {
+                    return Err(ServerError::NotFound);
+                }
+                self.handle_get_internal_state(req, catalog_id)
+            }
+            ("POST", sub) if sub.starts_with("/v2/internal/state/") => {
+                let catalog_id = sub.strip_prefix("/v2/internal/state/").unwrap_or("");
+                if catalog_id.is_empty() || catalog_id.contains('/') {
+                    return Err(ServerError::NotFound);
+                }
+                self.handle_post_internal_state(req, catalog_id)
+            }
             _ => self.dispatch_catalog_route(req, path),
         }
     }
@@ -345,9 +360,7 @@ impl HubApp {
         let auth = parse_and_check_headers(&req.headers, &self.inner.config, now_ms)?;
         let body: RefreshEntitlementReq = parse_json_body(&req.body)?;
         let arc = self.inner.catalog_pool.get_or_load(&body.catalog_id)?;
-        let loaded = arc
-            .lock()
-            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        let loaded = arc.lock()?;
         let (pubkey, role) = check_member_role(&loaded.state, auth.signer, false)?;
         let body_sha = sha256(&req.body);
         verify_signature_only(
@@ -440,9 +453,7 @@ impl HubApp {
         let now_ms = now_utc_ms()?;
         let auth = parse_and_check_headers(&req.headers, &self.inner.config, now_ms)?;
         let arc = self.inner.catalog_pool.get_or_load(catalog_id)?;
-        let loaded = arc
-            .lock()
-            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        let loaded = arc.lock()?;
         let (pubkey, role) = check_member_role(&loaded.state, auth.signer, false)?;
         let body_sha = sha256(&req.body);
         verify_signature_only(
@@ -531,9 +542,7 @@ impl HubApp {
         let caller = self.authorize_data_read(req, catalog_id)?;
         let (arc, oidc_audit) = match &caller {
             ReadCaller::Identity { arc, signer } => {
-                let loaded = arc
-                    .lock()
-                    .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+                let loaded = arc.lock()?;
                 let _ = check_member_role(&loaded.state, signer, false)?;
                 (Arc::clone(arc), None)
             }
@@ -543,9 +552,7 @@ impl HubApp {
                 now_ms,
             } => (Arc::clone(arc), Some((caller.binding_id.clone(), *now_ms))),
         };
-        let loaded = arc
-            .lock()
-            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        let loaded = arc.lock()?;
         let head_seq = loaded.state.head_seq();
         let head_hash = loaded.state.head_hash();
         let genesis_hash = loaded.state.genesis_hash;
@@ -586,9 +593,7 @@ impl HubApp {
         let caller = self.authorize_data_read(req, catalog_id)?;
         let (arc, oidc_audit) = match &caller {
             ReadCaller::Identity { arc, signer } => {
-                let loaded = arc
-                    .lock()
-                    .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+                let loaded = arc.lock()?;
                 let _ = check_member_role(&loaded.state, signer, false)?;
                 (Arc::clone(arc), None)
             }
@@ -598,9 +603,7 @@ impl HubApp {
                 now_ms,
             } => (Arc::clone(arc), Some((caller.binding_id.clone(), *now_ms))),
         };
-        let loaded = arc
-            .lock()
-            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        let loaded = arc.lock()?;
         let rows = loaded
             .catalog
             .rows()
@@ -652,10 +655,7 @@ impl HubApp {
             .control_db
             .ensure_writes_allowed(catalog_id, verified.now_ms)?;
 
-        let mut loaded = verified
-            .arc
-            .lock()
-            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        let mut loaded = verified.arc.lock()?;
         let _ = check_member_role(&loaded.state, verified.signer, true)?;
         let current_seq = loaded.state.head_seq();
         let current_hash = loaded.state.head_hash();
@@ -746,9 +746,7 @@ impl HubApp {
         let blob_hash: [u8; 32] = decode_lower_hex_fixed(hash_hex)?;
         let (arc, oidc_info) = match &caller {
             ReadCaller::Identity { arc, signer } => {
-                let loaded = arc
-                    .lock()
-                    .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+                let loaded = arc.lock()?;
                 let _ = check_member_role(&loaded.state, signer, false)?;
                 (Arc::clone(arc), None)
             }
@@ -765,9 +763,7 @@ impl HubApp {
                 )),
             ),
         };
-        let loaded = arc
-            .lock()
-            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        let loaded = arc.lock()?;
         if let Some((binding_id, allowed_sets, now_ms)) = &oidc_info
             && !is_blob_in_set_scope(&loaded.state, &blob_hash, allowed_sets)
         {
@@ -825,15 +821,107 @@ impl HubApp {
             body: bytes,
         })
     }
+
+    fn handle_get_internal_state(
+        &self,
+        req: &HttpRequest,
+        catalog_id: &str,
+    ) -> Result<HttpResponse, ServerError> {
+        if !has_valid_internal_secret(
+            self.inner.config.internal_refresh_secret.as_ref(),
+            &req.headers,
+        ) {
+            return Err(ServerError::Unauthorized {
+                code: "unauthorized",
+                message: "valid internal secret required".into(),
+            });
+        }
+        let pair =
+            snapshot_state_pair(&self.inner.catalog_pool, &self.inner.control_db, catalog_id)?;
+        let (has_catalog, head_seq, head_hash, catalog_b64) = match pair.catalog {
+            Some(snap) => (
+                true,
+                snap.head_seq,
+                hex_lower(&snap.head_hash),
+                Some(B64.encode(snap.bytes)),
+            ),
+            None => (false, 0, String::new(), None),
+        };
+        json_response(
+            200,
+            &InternalStateResp {
+                catalog_id: catalog_id.to_owned(),
+                has_catalog,
+                head_seq,
+                head_hash,
+                catalog_b64,
+                control_b64: B64.encode(pair.control_bytes),
+            },
+        )
+    }
+
+    fn handle_post_internal_state(
+        &self,
+        req: &HttpRequest,
+        catalog_id: &str,
+    ) -> Result<HttpResponse, ServerError> {
+        if !has_valid_internal_secret(
+            self.inner.config.internal_refresh_secret.as_ref(),
+            &req.headers,
+        ) {
+            return Err(ServerError::Unauthorized {
+                code: "unauthorized",
+                message: "valid internal secret required".into(),
+            });
+        }
+        let body: HydrateStateReq = parse_json_body(&req.body)?;
+        let control_bytes = B64
+            .decode(&body.control_b64)
+            .map_err(|_| ServerError::BadRequest {
+                code: "invalid_state",
+                message: "invalid control_b64 base64".into(),
+            })?;
+        let cat_bytes = match body.catalog_b64.as_deref() {
+            Some(b64) => Some(B64.decode(b64).map_err(|_| ServerError::BadRequest {
+                code: "invalid_state",
+                message: "invalid catalog_b64 base64".into(),
+            })?),
+            None => None,
+        };
+        let now_ms = now_utc_ms()?;
+        let outcome = hydrate_state_pair(
+            &self.inner.catalog_pool,
+            &self.inner.control_db,
+            &self.inner.nonce_store,
+            catalog_id,
+            &control_bytes,
+            cat_bytes.as_deref(),
+            now_ms,
+        )?;
+        let (has_catalog, head_seq, head_hash) = match outcome {
+            Some((seq, hash)) => (true, seq, hex_lower(&hash)),
+            None => (false, 0, String::new()),
+        };
+        json_response(
+            200,
+            &HydrateStateResp {
+                ok: true,
+                catalog_id: catalog_id.to_owned(),
+                has_catalog,
+                head_seq,
+                head_hash,
+            },
+        )
+    }
 }
 
 enum ReadCaller<'a> {
     Identity {
-        arc: Arc<Mutex<LoadedCatalog>>,
+        arc: Arc<CatalogHandle>,
         signer: &'a str,
     },
     Oidc {
-        arc: Arc<Mutex<LoadedCatalog>>,
+        arc: Arc<CatalogHandle>,
         caller: VerifiedOidcCaller,
         now_ms: i64,
     },
@@ -861,7 +949,7 @@ fn parse_bearer_token(header: &str) -> Result<&str, ServerError> {
 }
 
 struct VerifiedMember<'a> {
-    arc: Arc<std::sync::Mutex<crate::storage::LoadedCatalog>>,
+    arc: Arc<CatalogHandle>,
     signer: &'a str,
     now_ms: i64,
 }
@@ -958,6 +1046,33 @@ struct AppendEntriesResp {
     head_seq: u64,
     head_hash: String,
     receipt: SignedReceipt,
+}
+
+#[derive(Serialize)]
+struct InternalStateResp {
+    catalog_id: String,
+    has_catalog: bool,
+    head_seq: u64,
+    head_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalog_b64: Option<String>,
+    control_b64: String,
+}
+
+#[derive(Deserialize)]
+struct HydrateStateReq {
+    #[serde(default)]
+    catalog_b64: Option<String>,
+    control_b64: String,
+}
+
+#[derive(Serialize)]
+struct HydrateStateResp {
+    ok: bool,
+    catalog_id: String,
+    has_catalog: bool,
+    head_seq: u64,
+    head_hash: String,
 }
 
 #[derive(Serialize)]

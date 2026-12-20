@@ -1,0 +1,26 @@
+# Multi-stage Docker image for the pure-Rust Hub v2 server (`envs-server`).
+FROM rust:1.99.0-bookworm AS builder
+
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked --bin envs-server
+
+FROM debian:bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 envs \
+    && useradd --uid 1000 --gid 1000 --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin envs \
+    && mkdir -p /data \
+    && chown 1000:1000 /data
+
+COPY --from=builder /src/target/release/envs-server /usr/local/bin/envs-server
+
+ENV ENVS_DATA_DIR=/data \
+    ENVS_BIND_ADDR=0.0.0.0:3711 \
+    PORT=3711
+
+EXPOSE 3711
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/envs-server"]

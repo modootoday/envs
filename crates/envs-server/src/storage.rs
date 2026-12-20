@@ -1,7 +1,9 @@
 //! SQLite control-plane and isolated per-catalog storage (`<data_root>/v2/`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs;
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read as _, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,9 +23,11 @@ use envs_store::file::{Append, Catalog, Expect, LogRow};
 use envs_store::{CatalogState, ReplayError, StoreError, replay};
 
 use crate::error::{ServerError, format_utc_rfc3339_ms, now_utc_ms};
+use crate::nonce::NonceStore;
 use crate::protocol::{decode_lower_hex_fixed, parse_timestamp_rfc3339_ms, parse_uuidv7_strict};
 
 const SQLITE_MAX_LENGTH: i32 = 64 * 1024 * 1024;
+const MAX_STATE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BATCH_ENTRIES: usize = 500;
 const CONTROL_SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS catalogs (
@@ -126,6 +130,7 @@ pub struct CreateOutcome {
 /// Server-owned SQLite control database at `<data_root>/v2/control.sqlite`.
 #[derive(Debug)]
 pub struct ControlDb {
+    path: PathBuf,
     conn: Mutex<Connection>,
 }
 
@@ -152,6 +157,7 @@ impl ControlDb {
             .map_err(|e| ServerError::Internal(format!("init control schema: {e}")))?;
         migrate_control_schema(&conn)?;
         Ok(Self {
+            path: db_path,
             conn: Mutex::new(conn),
         })
     }
@@ -366,6 +372,15 @@ impl ControlDb {
             .map_err(|e| ServerError::Internal(format!("query catalog control row: {e}")))
     }
 
+    /// Exports a consistent single-file snapshot of `control.sqlite` using `VACUUM INTO`.
+    ///
+    /// # Errors
+    /// Returns `ServerError::Internal` on SQLite, size-cap, or I/O failure.
+    pub fn snapshot_bytes(&self) -> Result<Vec<u8>, ServerError> {
+        let guard = self.lock_conn()?;
+        snapshot_control_with_guard(&self.path, &guard)
+    }
+
     pub(crate) fn with_conn<T>(
         &self,
         f: impl FnOnce(&Connection) -> Result<T, ServerError>,
@@ -388,11 +403,86 @@ pub struct LoadedCatalog {
     pub state: CatalogState,
 }
 
+/// Result of reading a verified catalog SQLite file for snapshot sync.
+#[derive(Debug, Clone)]
+pub struct CatalogSnapshot {
+    pub head_seq: u64,
+    pub head_hash: [u8; 32],
+    pub bytes: Vec<u8>,
+}
+
+/// Thread-safe handle to a loaded (or temporarily swapping) catalog database.
+#[derive(Debug)]
+pub struct CatalogHandle {
+    inner: Mutex<Option<LoadedCatalog>>,
+}
+
+/// Exclusive guard over a loaded catalog entry.
+#[derive(Debug)]
+pub struct CatalogGuard<'a> {
+    guard: std::sync::MutexGuard<'a, Option<LoadedCatalog>>,
+}
+
+impl std::ops::Deref for CatalogGuard<'_> {
+    type Target = LoadedCatalog;
+
+    fn deref(&self) -> &Self::Target {
+        self.guard
+            .as_ref()
+            .expect("CatalogGuard always holds a loaded catalog")
+    }
+}
+
+impl std::ops::DerefMut for CatalogGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.guard
+            .as_mut()
+            .expect("CatalogGuard always holds a loaded catalog")
+    }
+}
+
+impl CatalogHandle {
+    fn new(loaded: LoadedCatalog) -> Self {
+        Self {
+            inner: Mutex::new(Some(loaded)),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            inner: Mutex::new(None),
+        }
+    }
+
+    /// Acquires exclusive access to the loaded catalog.
+    ///
+    /// # Errors
+    /// Returns `ServerError::Internal` if poisoned or unloaded.
+    pub fn lock(&self) -> Result<CatalogGuard<'_>, ServerError> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        if guard.is_none() {
+            return Err(ServerError::Internal(
+                "catalog handle is not currently loaded".into(),
+            ));
+        }
+        Ok(CatalogGuard { guard })
+    }
+
+    fn lock_raw(&self) -> Result<std::sync::MutexGuard<'_, Option<LoadedCatalog>>, ServerError> {
+        self.inner
+            .lock()
+            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))
+    }
+}
+
 /// Pool managing isolated per-catalog databases under `<data_root>/v2/catalogs/<id>.sqlite`.
 #[derive(Debug)]
 pub struct CatalogPool {
     catalogs_dir: PathBuf,
-    pool: Mutex<HashMap<String, Arc<Mutex<LoadedCatalog>>>>,
+    pool: Mutex<HashMap<String, Arc<CatalogHandle>>>,
 }
 
 impl CatalogPool {
@@ -411,11 +501,11 @@ impl CatalogPool {
         Ok((uuid, self.catalogs_dir.join(format!("{catalog_id}.sqlite"))))
     }
 
-    /// Opens or retrieves a cached `LoadedCatalog` by canonical `UUIDv7` string.
+    /// Opens or retrieves a cached `CatalogHandle` by canonical `UUIDv7` string.
     ///
     /// # Errors
     /// Returns `ServerError::NotFound` if the database file does not exist.
-    pub fn get_or_load(&self, catalog_id: &str) -> Result<Arc<Mutex<LoadedCatalog>>, ServerError> {
+    pub fn get_or_load(&self, catalog_id: &str) -> Result<Arc<CatalogHandle>, ServerError> {
         let (uuid, db_path) = self.resolve_path(catalog_id)?;
         {
             let guard = self.lock_pool()?;
@@ -432,7 +522,7 @@ impl CatalogPool {
             .map_err(map_store_error)?;
         let rows = catalog.rows().map_err(map_store_error)?;
         let state = replay(&uuid, &rows).map_err(|e| map_replay_error(&e))?;
-        let arc = Arc::new(Mutex::new(LoadedCatalog { catalog, state }));
+        let arc = Arc::new(CatalogHandle::new(LoadedCatalog { catalog, state }));
         let mut guard = self.lock_pool()?;
         let entry = guard
             .entry(catalog_id.to_owned())
@@ -489,9 +579,7 @@ impl CatalogPool {
 
         let mut pool_guard = self.lock_pool()?;
         if let Some(existing) = pool_guard.get(catalog_id) {
-            let loaded = existing
-                .lock()
-                .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+            let loaded = existing.lock()?;
             return idempotent_or_conflict(&loaded.state, catalog_id, submitted_hash);
         }
         if db_path.exists() {
@@ -506,7 +594,7 @@ impl CatalogPool {
             )?;
             pool_guard.insert(
                 catalog_id.to_owned(),
-                Arc::new(Mutex::new(LoadedCatalog {
+                Arc::new(CatalogHandle::new(LoadedCatalog {
                     catalog,
                     state: existing_state,
                 })),
@@ -539,7 +627,7 @@ impl CatalogPool {
         };
         pool_guard.insert(
             catalog_id.to_owned(),
-            Arc::new(Mutex::new(LoadedCatalog { catalog, state })),
+            Arc::new(CatalogHandle::new(LoadedCatalog { catalog, state })),
         );
         Ok(outcome)
     }
@@ -551,7 +639,7 @@ impl CatalogPool {
     }
 }
 
-type MutexGuardPool<'a> = std::sync::MutexGuard<'a, HashMap<String, Arc<Mutex<LoadedCatalog>>>>;
+type MutexGuardPool<'a> = std::sync::MutexGuard<'a, HashMap<String, Arc<CatalogHandle>>>;
 
 /// Validates `entries` incrementally against `loaded.state` via `replay::apply`, checks all sealed
 /// blobs (`ENVC` v2 + SHA-256 + no duplicates + zero orphans + same-entry put+destroy skip), and
@@ -859,6 +947,754 @@ pub fn is_blob_in_set_scope(
     })
 }
 
+/// Snapshot of both `control.sqlite` and an optional catalog database taken atomically.
+#[derive(Debug, Clone)]
+pub struct StatePairSnapshot {
+    pub catalog: Option<CatalogSnapshot>,
+    pub control_bytes: Vec<u8>,
+}
+
+/// Captures an atomic snapshot of `(catalog_id, control.sqlite)` respecting canonical lock order
+/// (`CatalogPool` -> `CatalogHandle` -> `ControlDb`).
+///
+/// # Errors
+/// Returns `ServerError` on invalid UUID, SQLite failure, size overflow, or I/O error.
+pub fn snapshot_state_pair(
+    pool: &CatalogPool,
+    control_db: &ControlDb,
+    catalog_id: &str,
+) -> Result<StatePairSnapshot, ServerError> {
+    let (uuid, db_path) = pool.resolve_path(catalog_id)?;
+    let (handle_opt, inserted_empty) = {
+        let mut pool_guard = pool.lock_pool()?;
+        if let Some(existing) = pool_guard.get(catalog_id) {
+            (Some(Arc::clone(existing)), false)
+        } else if db_path.exists() {
+            let slot = Arc::new(CatalogHandle::empty());
+            pool_guard.insert(catalog_id.to_owned(), Arc::clone(&slot));
+            (Some(slot), true)
+        } else {
+            // Keep CatalogPool lock across ControlDb snapshot to prevent torn reads vs create_catalog.
+            let ctrl_guard = control_db.lock_conn()?;
+            let control_bytes = snapshot_control_with_guard(&control_db.path, &ctrl_guard)?;
+            return Ok(StatePairSnapshot {
+                catalog: None,
+                control_bytes,
+            });
+        }
+    };
+    if let Some(handle) = handle_opt {
+        let res = (|| {
+            let mut slot_guard = handle.lock_raw()?;
+            if slot_guard.is_none() && db_path.exists() {
+                let loaded = open_verified_catalog(&db_path, &uuid).map_err(map_store_error)?;
+                *slot_guard = Some(loaded);
+            }
+            let ctrl_guard = control_db.lock_conn()?;
+            let control_bytes = snapshot_control_with_guard(&control_db.path, &ctrl_guard)?;
+            let cat = if let Some(loaded) = slot_guard.as_ref() {
+                Some(CatalogSnapshot {
+                    head_seq: loaded.state.head_seq(),
+                    head_hash: loaded.state.head_hash(),
+                    bytes: read_bounded_file(&db_path)?,
+                })
+            } else {
+                None
+            };
+            Ok(StatePairSnapshot {
+                catalog: cat,
+                control_bytes,
+            })
+        })();
+        if inserted_empty
+            && !matches!(
+                res,
+                Ok(StatePairSnapshot {
+                    catalog: Some(_),
+                    ..
+                })
+            )
+        {
+            evict_empty_handle(pool, catalog_id, &handle);
+        }
+        return res;
+    }
+    unreachable!("handle_opt handled cleanly across all branches")
+}
+
+/// Validates both control and optional catalog snapshots in temporary files before atomically
+/// swapping them in canonical lock order (`CatalogPool -> CatalogHandle -> NonceStore -> ControlDb`)
+/// with rollback backups and clamped durable nonce reload.
+///
+/// # Errors
+/// Returns `400 invalid_state`, `503 nonce_cache_saturated`, or `500` on I/O errors without
+/// leaving partial state behind.
+pub fn hydrate_state_pair(
+    pool: &CatalogPool,
+    control_db: &ControlDb,
+    nonce_store: &NonceStore,
+    catalog_id: &str,
+    control_bytes: &[u8],
+    catalog_bytes: Option<&[u8]>,
+    now_ms: i64,
+) -> Result<Option<(u64, [u8; 32])>, ServerError> {
+    let (uuid, db_path) = pool.resolve_path(catalog_id)?;
+    let (temp_ctrl, active_nonces) = prepare_control_temp(
+        &control_db.path,
+        control_bytes,
+        now_ms,
+        nonce_store.ttl_ms(),
+        nonce_store.capacity(),
+    )?;
+    let temp_cat = match catalog_bytes {
+        Some(bytes) => {
+            ensure_private_dir(&pool.catalogs_dir)?;
+            Some(prepare_catalog_temp(&db_path, &uuid, bytes)?)
+        }
+        None => None,
+    };
+
+    let slot_opt = match temp_cat.as_ref() {
+        Some(_) => {
+            let mut pg = pool.lock_pool()?;
+            Some(Arc::clone(
+                pg.entry(catalog_id.to_owned())
+                    .or_insert_with(|| Arc::new(CatalogHandle::empty())),
+            ))
+        }
+        None => None,
+    };
+    let res = (|| {
+        let mut slot_guard = match slot_opt.as_ref() {
+            Some(h) => Some(h.lock_raw()?),
+            None => None,
+        };
+        nonce_store.with_hydrate_commit(&active_nonces, now_ms, || {
+            let mut ctrl_guard = control_db.lock_conn()?;
+            commit_hydrated_pair(
+                &control_db.path,
+                &mut ctrl_guard,
+                temp_ctrl,
+                &db_path,
+                &uuid,
+                slot_guard.as_deref_mut(),
+                temp_cat,
+            )
+        })
+    })();
+    if res.is_err()
+        && let Some(ref handle) = slot_opt
+    {
+        evict_empty_handle(pool, catalog_id, handle);
+    }
+    res
+}
+
+fn evict_empty_handle(pool: &CatalogPool, catalog_id: &str, handle: &Arc<CatalogHandle>) {
+    if let Ok(mut pg) = pool.lock_pool() {
+        let should_remove = pg.get(catalog_id).is_some_and(|cur| {
+            Arc::ptr_eq(cur, handle) && cur.lock_raw().is_ok_and(|g| g.is_none())
+        });
+        if should_remove {
+            pg.remove(catalog_id);
+        }
+    }
+}
+
+fn commit_hydrated_pair(
+    ctrl_path: &Path,
+    ctrl_guard: &mut Connection,
+    mut temp_ctrl: TempCleanup,
+    cat_path: &Path,
+    uuid: &Uuid,
+    slot_opt: Option<&mut Option<LoadedCatalog>>,
+    cat_prep: Option<(TempCleanup, u64, [u8; 32])>,
+) -> Result<Option<(u64, [u8; 32])>, ServerError> {
+    let ctrl_bak = swap_control_with_backup(ctrl_path, ctrl_guard, &mut temp_ctrl)?;
+    let cat_res = if let (Some(slot), Some((mut temp_cat, seq, hash))) = (slot_opt, cat_prep) {
+        swap_catalog_with_backup(cat_path, uuid, slot, &mut temp_cat)
+            .map(|bak| (bak, Some((seq, hash))))
+    } else {
+        Ok((None, None))
+    };
+    let (cat_bak, cat_head) = match cat_res {
+        Ok(v) => v,
+        Err(e) => {
+            rollback_control(ctrl_path, ctrl_guard, ctrl_bak.as_deref());
+            return Err(e);
+        }
+    };
+    if let Some(bak) = ctrl_bak {
+        cleanup_sqlite_pair(&bak);
+    }
+    if let Some(bak) = cat_bak {
+        cleanup_sqlite_pair(&bak);
+    }
+    Ok(cat_head)
+}
+
+fn swap_control_with_backup(
+    ctrl_path: &Path,
+    ctrl_guard: &mut Connection,
+    temp_ctrl: &mut TempCleanup,
+) -> Result<Option<PathBuf>, ServerError> {
+    let ctrl_bak = if ctrl_path.exists() {
+        Some(unique_temp_path(ctrl_path, "bak")?)
+    } else {
+        None
+    };
+    let placeholder = Connection::open_in_memory()
+        .map_err(|e| ServerError::Internal(format!("placeholder sqlite: {e}")))?;
+    let (busy, _, _): (i64, i64, i64) = ctrl_guard
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(|e| ServerError::Internal(format!("checkpoint control.sqlite: {e}")))?;
+    if busy != 0 {
+        return Err(ServerError::Internal(
+            "control.sqlite checkpoint busy before swap".into(),
+        ));
+    }
+    let jm: String = ctrl_guard
+        .query_row("PRAGMA journal_mode = DELETE;", [], |r| r.get(0))
+        .map_err(|e| ServerError::Internal(format!("control.sqlite delete journal: {e}")))?;
+    if !jm.eq_ignore_ascii_case("delete") {
+        return Err(ServerError::Internal(
+            "control.sqlite failed to switch to DELETE journal mode".into(),
+        ));
+    }
+    drop(std::mem::replace(ctrl_guard, placeholder));
+
+    let swap_res = (|| {
+        if let Some(ref bak) = ctrl_bak {
+            fs::rename(ctrl_path, bak)
+                .map_err(|e| ServerError::Internal(format!("backup control.sqlite: {e}")))?;
+        }
+        fs::rename(&temp_ctrl.path, ctrl_path)
+            .map_err(|e| ServerError::Internal(format!("replace control.sqlite: {e}")))?;
+        temp_ctrl.armed = false;
+        cleanup_sqlite_sidecars(ctrl_path);
+        restrict_file_mode(ctrl_path)?;
+        sync_parent_dir(ctrl_path);
+        *ctrl_guard = open_hardened_control(ctrl_path)?;
+        Ok(())
+    })();
+    if let Err(e) = swap_res {
+        rollback_control(ctrl_path, ctrl_guard, ctrl_bak.as_deref());
+        return Err(e);
+    }
+    Ok(ctrl_bak)
+}
+
+fn rollback_control(ctrl_path: &Path, ctrl_guard: &mut Connection, ctrl_bak: Option<&Path>) {
+    let placeholder = Connection::open_in_memory();
+    if let Ok(ph) = placeholder {
+        drop(std::mem::replace(ctrl_guard, ph));
+    }
+    match ctrl_bak {
+        Some(bak) if bak.exists() => {
+            cleanup_sqlite_sidecars(ctrl_path);
+            let _ = fs::rename(bak, ctrl_path);
+            let _ = restrict_file_mode(ctrl_path);
+            sync_parent_dir(ctrl_path);
+        }
+        Some(_) => {}
+        None => {
+            cleanup_sqlite_pair(ctrl_path);
+            sync_parent_dir(ctrl_path);
+        }
+    }
+    if ctrl_path.exists()
+        && let Ok(reopened) = open_hardened_control(ctrl_path)
+    {
+        *ctrl_guard = reopened;
+    }
+}
+
+fn swap_catalog_with_backup(
+    db_path: &Path,
+    uuid: &Uuid,
+    slot: &mut Option<LoadedCatalog>,
+    temp_cat: &mut TempCleanup,
+) -> Result<Option<PathBuf>, ServerError> {
+    let cat_bak = if db_path.exists() {
+        Some(unique_temp_path(db_path, "bak")?)
+    } else {
+        None
+    };
+    drop(slot.take());
+
+    let swap_res = (|| {
+        if let Some(ref bak) = cat_bak {
+            fs::rename(db_path, bak)
+                .map_err(|e| ServerError::Internal(format!("backup catalog sqlite: {e}")))?;
+        }
+        fs::rename(&temp_cat.path, db_path)
+            .map_err(|e| ServerError::Internal(format!("replace catalog sqlite: {e}")))?;
+        temp_cat.armed = false;
+        cleanup_sqlite_sidecars(db_path);
+        restrict_file_mode(db_path)?;
+        sync_parent_dir(db_path);
+        let loaded = open_verified_catalog(db_path, uuid).map_err(map_store_error)?;
+        *slot = Some(loaded);
+        Ok(())
+    })();
+    if let Err(e) = swap_res {
+        rollback_catalog(db_path, uuid, slot, cat_bak.as_deref());
+        return Err(e);
+    }
+    Ok(cat_bak)
+}
+
+fn rollback_catalog(
+    db_path: &Path,
+    uuid: &Uuid,
+    slot: &mut Option<LoadedCatalog>,
+    bak: Option<&Path>,
+) {
+    drop(slot.take());
+    if let Some(backup_path) = bak {
+        if backup_path.exists() {
+            cleanup_sqlite_sidecars(db_path);
+            let _ = fs::rename(backup_path, db_path);
+            let _ = restrict_file_mode(db_path);
+            sync_parent_dir(db_path);
+        }
+        if db_path.exists()
+            && let Ok(loaded) = open_verified_catalog(db_path, uuid)
+        {
+            *slot = Some(loaded);
+        }
+    } else {
+        cleanup_sqlite_pair(db_path);
+        sync_parent_dir(db_path);
+    }
+}
+
+fn open_verified_catalog(db_path: &Path, uuid: &Uuid) -> Result<LoadedCatalog, StoreError> {
+    let catalog = Catalog::open(db_path)?;
+    if !catalog.is_writable() || catalog.catalog_id() != uuid {
+        return Err(StoreError::File(
+            "catalog identity or writability check failed",
+        ));
+    }
+    catalog.set_busy_timeout(Duration::from_secs(5))?;
+    let rows = catalog.rows()?;
+    let state = replay(uuid, &rows).map_err(StoreError::Replay)?;
+    Ok(LoadedCatalog { catalog, state })
+}
+
+struct TempCleanup {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TempCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if self.armed {
+            cleanup_sqlite_pair(&self.path);
+        }
+    }
+}
+
+fn snapshot_control_with_guard(path: &Path, guard: &Connection) -> Result<Vec<u8>, ServerError> {
+    let snap_dir = path
+        .parent()
+        .ok_or_else(|| ServerError::Internal("control path has no parent".into()))?
+        .join(".snap");
+    ensure_private_dir(&snap_dir)?;
+    let rand_bytes = envs_crypto::random::bytes::<8>()
+        .map_err(|e| ServerError::Internal(format!("temp suffix rng: {e}")))?;
+    let temp_path = snap_dir.join(format!("control.{}.snap.tmp", hex_lower(&rand_bytes)));
+    let _cleanup = TempCleanup::new(temp_path.clone());
+    let temp_str = temp_path
+        .to_str()
+        .ok_or_else(|| ServerError::Internal("non-UTF-8 temp snapshot path".into()))?;
+    guard
+        .execute("VACUUM INTO ?1", params![temp_str])
+        .map_err(|e| ServerError::Internal(format!("vacuum control snapshot: {e}")))?;
+    restrict_file_mode(&temp_path)?;
+    read_bounded_file(&temp_path)
+}
+
+fn read_bounded_file(path: &Path) -> Result<Vec<u8>, ServerError> {
+    let file = File::open(path)
+        .map_err(|e| ServerError::Internal(format!("open snapshot {}: {e}", path.display())))?;
+    let cap = u64::try_from(MAX_STATE_SNAPSHOT_BYTES).unwrap_or(u64::MAX);
+    let mut out = Vec::new();
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut out)
+        .map_err(|e| ServerError::Internal(format!("read snapshot {}: {e}", path.display())))?;
+    if out.len() > MAX_STATE_SNAPSHOT_BYTES {
+        return Err(ServerError::Internal(
+            "snapshot file exceeds 64 MiB limit".into(),
+        ));
+    }
+    Ok(out)
+}
+
+type NonceRow = (String, String, i64);
+
+fn prepare_control_temp(
+    ctrl_path: &Path,
+    bytes: &[u8],
+    now_ms: i64,
+    ttl_ms: i64,
+    capacity: usize,
+) -> Result<(TempCleanup, Vec<NonceRow>), ServerError> {
+    if bytes.is_empty() || bytes.len() > MAX_STATE_SNAPSHOT_BYTES {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot is empty or exceeds size limit".into(),
+        });
+    }
+    if bytes.len() >= 20 && (bytes[18] == 2 || bytes[19] == 2) {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot must not carry WAL journal mode bytes".into(),
+        });
+    }
+    let temp_path = unique_temp_path(ctrl_path, "restore")?;
+    let guard = TempCleanup::new(temp_path.clone());
+    write_private_temp(&temp_path, bytes)?;
+    let nonces = validate_control_temp(&temp_path, now_ms, ttl_ms, capacity)?;
+    Ok((guard, nonces))
+}
+
+fn prepare_catalog_temp(
+    db_path: &Path,
+    uuid: &Uuid,
+    bytes: &[u8],
+) -> Result<(TempCleanup, u64, [u8; 32]), ServerError> {
+    if bytes.is_empty() || bytes.len() > MAX_STATE_SNAPSHOT_BYTES {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "catalog snapshot is empty or exceeds size limit".into(),
+        });
+    }
+    if bytes.len() >= 20 && (bytes[18] == 2 || bytes[19] == 2) {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "catalog snapshot must not carry WAL journal mode bytes".into(),
+        });
+    }
+    let temp_path = unique_temp_path(db_path, "hydrate")?;
+    let guard = TempCleanup::new(temp_path.clone());
+    write_private_temp(&temp_path, bytes)?;
+    verify_catalog_sqlite_integrity(&temp_path)?;
+    let probe = Catalog::open(&temp_path).map_err(map_hydrate_store_error)?;
+    if !probe.is_writable() || probe.catalog_id() != uuid {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "catalog snapshot catalog_id or writability mismatch".into(),
+        });
+    }
+    let rows = probe.rows().map_err(map_hydrate_store_error)?;
+    let state = replay(uuid, &rows).map_err(|e| map_replay_error(&e))?;
+    Ok((guard, state.head_seq(), state.head_hash()))
+}
+
+fn verify_catalog_sqlite_integrity(path: &Path) -> Result<(), ServerError> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|_| ServerError::BadRequest {
+        code: "invalid_state",
+        message: "malformed catalog SQLite snapshot".into(),
+    })?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+        .and_then(|_| conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false))
+        .map_err(|e| ServerError::Internal(format!("catalog integrity config: {e}")))?;
+    conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, SQLITE_MAX_LENGTH)
+        .map_err(|e| ServerError::Internal(format!("catalog integrity limit: {e}")))?;
+    conn.execute_batch("PRAGMA mmap_size = 0; PRAGMA cell_size_check = ON;")
+        .map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "catalog snapshot pragma failed".into(),
+        })?;
+    let ic: String = conn
+        .query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))
+        .map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "catalog snapshot failed SQLite integrity_check".into(),
+        })?;
+    if ic != "ok" {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "catalog snapshot integrity check returned errors".into(),
+        });
+    }
+    Ok(())
+}
+
+fn unique_temp_path(target: &Path, tag: &str) -> Result<PathBuf, ServerError> {
+    let rand_bytes = envs_crypto::random::bytes::<8>()
+        .map_err(|e| ServerError::Internal(format!("temp suffix rng: {e}")))?;
+    let suffix = hex_lower(&rand_bytes);
+    let mut name = OsString::from(".");
+    name.push(
+        target
+            .file_name()
+            .ok_or_else(|| ServerError::Internal("invalid sqlite filename".into()))?,
+    );
+    name.push(format!(".{tag}.{suffix}.tmp"));
+    let parent = target
+        .parent()
+        .ok_or_else(|| ServerError::Internal("sqlite path has no parent".into()))?;
+    Ok(parent.join(name))
+}
+
+fn write_private_temp(path: &Path, bytes: &[u8]) -> Result<(), ServerError> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts
+        .open(path)
+        .map_err(|e| ServerError::Internal(format!("create temp snapshot: {e}")))?;
+    f.write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| ServerError::Internal(format!("write temp snapshot: {e}")))
+}
+
+fn sidecar_path(base: &Path, suffix: &str) -> PathBuf {
+    let mut os = base.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn cleanup_sqlite_sidecars(path: &Path) {
+    let _ = fs::remove_file(sidecar_path(path, "-wal"));
+    let _ = fs::remove_file(sidecar_path(path, "-shm"));
+    let _ = fs::remove_file(sidecar_path(path, "-journal"));
+}
+
+fn cleanup_sqlite_pair(path: &Path) {
+    let _ = fs::remove_file(path);
+    cleanup_sqlite_sidecars(path);
+}
+
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn open_hardened_control(path: &Path) -> Result<Connection, ServerError> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| ServerError::Internal(format!("reopen control.sqlite: {e}")))?;
+    harden_control_conn(&conn)?;
+    migrate_control_schema(&conn)?;
+    Ok(conn)
+}
+
+fn validate_control_temp(
+    path: &Path,
+    now_ms: i64,
+    ttl_ms: i64,
+    capacity: usize,
+) -> Result<Vec<NonceRow>, ServerError> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|_| ServerError::BadRequest {
+        code: "invalid_state",
+        message: "malformed control SQLite snapshot".into(),
+    })?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+        .and_then(|_| conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false))
+        .map_err(|e| ServerError::Internal(format!("control snapshot config: {e}")))?;
+    conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, SQLITE_MAX_LENGTH)
+        .map_err(|e| ServerError::Internal(format!("control snapshot limit: {e}")))?;
+    conn.execute_batch("PRAGMA mmap_size = 0; PRAGMA cell_size_check = ON;")
+        .map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot pragma failed".into(),
+        })?;
+    let ic: String = conn
+        .query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))
+        .map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot failed SQLite integrity_check".into(),
+        })?;
+    if ic != "ok" {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot integrity check returned errors".into(),
+        });
+    }
+    check_control_schema_objects(&conn)?;
+    migrate_control_schema(&conn).map_err(|_| ServerError::BadRequest {
+        code: "invalid_state",
+        message: "control snapshot failed schema verification".into(),
+    })?;
+    let max_exp = now_ms
+        .checked_add(ttl_ms)
+        .ok_or_else(|| ServerError::Internal("nonce expiry timestamp overflow".into()))?;
+    conn.execute(
+        "DELETE FROM nonces WHERE expires_at_ms <= ?1",
+        params![now_ms],
+    )
+    .and_then(|_| {
+        conn.execute(
+            "UPDATE nonces SET expires_at_ms = ?1 WHERE expires_at_ms > ?1",
+            params![max_exp],
+        )
+    })
+    .map_err(|_| ServerError::BadRequest {
+        code: "invalid_state",
+        message: "control snapshot nonces clamp failed".into(),
+    })?;
+    let jm: String = conn
+        .query_row("PRAGMA journal_mode = DELETE;", [], |r| r.get(0))
+        .map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "cannot finalize control snapshot".into(),
+        })?;
+    if !jm.eq_ignore_ascii_case("delete") {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot could not enter DELETE journal mode".into(),
+        });
+    }
+    read_nonces_from_conn(&conn, now_ms, capacity)
+}
+
+fn normalize_schema_sql(raw: Option<String>) -> String {
+    raw.unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("IF NOT EXISTS ", "")
+}
+
+fn collect_schema_map(
+    conn: &Connection,
+) -> Result<BTreeMap<(String, String, String), String>, ServerError> {
+    let mut stmt = conn
+        .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master")
+        .map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "cannot inspect control snapshot schema".into(),
+        })?;
+    let mut rows = stmt.query([]).map_err(|_| ServerError::BadRequest {
+        code: "invalid_state",
+        message: "cannot query control snapshot schema".into(),
+    })?;
+    let mut map = BTreeMap::new();
+    while let Some(r) = rows.next().map_err(|_| ServerError::BadRequest {
+        code: "invalid_state",
+        message: "corrupt control snapshot sqlite_master row".into(),
+    })? {
+        let kind: String = r.get(0).map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "corrupt control snapshot schema kind".into(),
+        })?;
+        let name: String = r.get(1).map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "corrupt control snapshot schema name".into(),
+        })?;
+        let tbl_name: String = r.get(2).map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "corrupt control snapshot schema tbl_name".into(),
+        })?;
+        let sql: Option<String> = r.get(3).map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "corrupt control snapshot schema sql".into(),
+        })?;
+        if kind == "table" && name == "sqlite_sequence" {
+            continue;
+        }
+        map.insert((kind, name, tbl_name), normalize_schema_sql(sql));
+    }
+    Ok(map)
+}
+
+fn check_control_schema_objects(conn: &Connection) -> Result<(), ServerError> {
+    let canon = Connection::open_in_memory()
+        .map_err(|e| ServerError::Internal(format!("canonical schema init: {e}")))?;
+    canon
+        .execute_batch(CONTROL_SCHEMA_SQL)
+        .map_err(|e| ServerError::Internal(format!("canonical schema batch: {e}")))?;
+    let expected = collect_schema_map(&canon)?;
+    let actual = collect_schema_map(conn)?;
+    if actual != expected {
+        return Err(ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot schema does not match canonical control schema".into(),
+        });
+    }
+    Ok(())
+}
+
+fn read_nonces_from_conn(
+    conn: &Connection,
+    now_ms: i64,
+    capacity: usize,
+) -> Result<Vec<NonceRow>, ServerError> {
+    let limit = i64::try_from(capacity.saturating_add(1)).unwrap_or(i64::MAX);
+    let mut stmt = conn
+        .prepare(
+            "SELECT signer_fp, nonce, expires_at_ms FROM nonces WHERE expires_at_ms > ?1 LIMIT ?2",
+        )
+        .map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot nonces table invalid".into(),
+        })?;
+    let mut rows = stmt
+        .query(params![now_ms, limit])
+        .map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "control snapshot nonces query failed".into(),
+        })?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().map_err(|_| ServerError::BadRequest {
+        code: "invalid_state",
+        message: "corrupt nonce row in control snapshot".into(),
+    })? {
+        let fp: String = r.get(0).map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "invalid nonce signer_fp".into(),
+        })?;
+        let nonce: String = r.get(1).map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "invalid nonce value".into(),
+        })?;
+        let exp: i64 = r.get(2).map_err(|_| ServerError::BadRequest {
+            code: "invalid_state",
+            message: "invalid nonce expires_at_ms".into(),
+        })?;
+        out.push((fp, nonce, exp));
+    }
+    if out.len() > capacity {
+        return Err(ServerError::ServiceUnavailable {
+            code: "nonce_cache_saturated",
+            message: "durable nonce count exceeds cache capacity".into(),
+            retry_after_secs: Some(60),
+        });
+    }
+    Ok(out)
+}
+
 fn migrate_control_schema(conn: &Connection) -> Result<(), ServerError> {
     let has_provider: i64 = conn
         .query_row(
@@ -951,6 +1787,24 @@ fn map_replay_error(err: &ReplayError) -> ServerError {
             code: "invalid_cbor",
             message: format!("replay seq {}: {}", err.seq, err.reason),
         }
+    }
+}
+
+fn map_hydrate_store_error(err: StoreError) -> ServerError {
+    match err {
+        StoreError::File(msg) => ServerError::BadRequest {
+            code: "invalid_state",
+            message: format!("invalid catalog snapshot: {msg}"),
+        },
+        StoreError::Input(msg) => ServerError::BadRequest {
+            code: "invalid_state",
+            message: msg.into(),
+        },
+        StoreError::Sqlite(_) => ServerError::BadRequest {
+            code: "invalid_state",
+            message: "malformed catalog SQLite snapshot".into(),
+        },
+        other => ServerError::Internal(format!("catalog hydrate error: {other}")),
     }
 }
 

@@ -90,9 +90,7 @@ impl HubApp {
     ) -> Result<HttpResponse, ServerError> {
         let verified = self.authenticate_control_role(req, catalog_id, false, false, false)?;
         let arc = self.inner.catalog_pool.get_or_load(catalog_id)?;
-        let loaded = arc
-            .lock()
-            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        let loaded = arc.lock()?;
         let _ = check_member_role(&loaded.state, verified.signer, false)?;
         let genesis_hash = hex_lower(&loaded.state.genesis_hash);
         let head_seq = loaded.state.head_seq();
@@ -331,9 +329,7 @@ impl HubApp {
         let now_ms = now_utc_ms()?;
         let auth = parse_and_check_headers(&req.headers, &self.inner.config, now_ms)?;
         let arc = self.inner.catalog_pool.get_or_load(catalog_id)?;
-        let loaded = arc
-            .lock()
-            .map_err(|_| ServerError::Internal("catalog mutex poisoned".into()))?;
+        let loaded = arc.lock()?;
         let (pubkey, role) = check_member_role(&loaded.state, auth.signer, false)?;
         let body_sha = sha256(&req.body);
         verify_signature_only(
