@@ -6,6 +6,13 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.0.0-rc.3] - 2026-12-20
+
+- Linux portability & ABI ceiling gate: build `linux-x64` and `linux-arm64` release binaries in
+  `.github/workflows/release.yml` inside a pinned Ubuntu 22.04 container (`GLIBC <= 2.35`,
+  `GLIBCXX <= 3.4.30`) and fail closed in CI if `readelf -d` / `objdump -p` detects unexpected
+  libraries or ABI symbol versions above the baseline.
+
 ## [1.0.0-rc.2] - 2026-12-20
 
 - CI/release fix: explicitly set `shell: bash` on the cross-platform `cargo build` step in
