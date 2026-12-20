@@ -7,6 +7,7 @@ mod backup;
 mod catalog;
 mod doctor;
 mod hub_admin;
+mod hub_auth;
 mod hub_client;
 mod hub_cmd;
 mod identity;
@@ -35,6 +36,12 @@ fn main() -> ExitCode {
         identity: std::env::var("ENVS_IDENTITY")
             .ok()
             .filter(|s| !s.is_empty()),
+        hub_bearer_token: match std::env::var("ENVS_HUB_BEARER_TOKEN") {
+            Ok(text) if text.is_empty() => args::BearerTokenEnv::Unset,
+            Ok(text) => args::BearerTokenEnv::Text(zeroize::Zeroizing::new(text)),
+            Err(std::env::VarError::NotPresent) => args::BearerTokenEnv::Unset,
+            Err(std::env::VarError::NotUnicode(_)) => args::BearerTokenEnv::NotUnicode,
+        },
     };
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();

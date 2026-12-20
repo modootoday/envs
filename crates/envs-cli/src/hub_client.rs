@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use rustls::pki_types::ServerName;
 use serde_json::Value;
 use url::{Host, Url};
+use zeroize::Zeroize;
 
 use envs_crypto::hex::lower as hex_lower;
 use envs_crypto::identity::Identity;
@@ -136,7 +137,84 @@ pub fn parse_hub_origin(raw: &str) -> Result<ParsedHubOrigin, String> {
     })
 }
 
-fn is_loopback_host(host: Option<&Host<&str>>) -> bool {
+/// Validated endpoint URL guaranteed to share exact scheme/host/port origin with an issuer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedEndpoint {
+    pub origin: ParsedHubOrigin,
+    pub path: String,
+    pub query: String,
+}
+
+/// Returns true if `raw` contains whitespace, ASCII/C1 control characters, Unicode bidirectional
+/// formatting characters, or backslashes that could smuggle host/path semantics.
+#[must_use]
+pub(crate) fn has_unsafe_url_chars(raw: &str) -> bool {
+    raw.chars().any(|c| {
+        c <= '\x20'
+            || ('\u{007f}'..='\u{009f}').contains(&c)
+            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || c == '\\'
+    })
+}
+
+/// Parses a full endpoint URL (`origin` + `path` + optional `query`) and verifies its canonical
+/// origin exactly matches `expected_origin`.
+///
+/// # Errors
+/// Returns an explicit security error on malformed URLs, fragments, userinfo, control characters,
+/// or cross-origin / scheme mismatch.
+pub fn parse_endpoint_for_origin(
+    raw_url: &str,
+    expected_origin: &ParsedHubOrigin,
+) -> Result<ValidatedEndpoint, String> {
+    if raw_url.is_empty() || has_unsafe_url_chars(raw_url) || raw_url.contains('#') {
+        return Err(
+            "endpoint URL must be a clean URL without whitespace, control chars, or fragment"
+                .into(),
+        );
+    }
+    let parsed = Url::parse(raw_url).map_err(|_| "malformed endpoint URL".to_owned())?;
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || raw_url
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split(['/', '?']).next())
+            .is_some_and(|auth| auth.contains('@'))
+    {
+        return Err("endpoint URL must not contain userinfo".into());
+    }
+    if !parsed.scheme().eq_ignore_ascii_case("https") && parsed.port() == Some(443) {
+        return Err("plaintext http:// on port 443 is refused".into());
+    }
+    let host_str = parsed
+        .host_str()
+        .ok_or("endpoint URL requires a hostname")?;
+    let port_suffix = match parsed.port() {
+        Some(p) => format!(":{p}"),
+        None => String::new(),
+    };
+    let origin_base = format!("{}://{host_str}{port_suffix}", parsed.scheme());
+    let origin = parse_hub_origin(&origin_base)?;
+    if origin.canonical_origin != expected_origin.canonical_origin {
+        return Err(format!(
+            "endpoint origin {} does not match expected issuer origin {}",
+            origin.canonical_origin, expected_origin.canonical_origin
+        ));
+    }
+    let path = if parsed.path().is_empty() {
+        "/".to_owned()
+    } else {
+        parsed.path().to_owned()
+    };
+    let query = parsed.query().unwrap_or("").to_owned();
+    Ok(ValidatedEndpoint {
+        origin,
+        path,
+        query,
+    })
+}
+
+pub(crate) fn is_loopback_host(host: Option<&Host<&str>>) -> bool {
     match host {
         Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
         Some(Host::Ipv4(v4)) => v4.is_loopback(),
@@ -228,6 +306,27 @@ impl HubClient {
         self.execute(method, path, "", &headers, &[])
     }
 
+    /// Sends an HTTP request with custom headers and body without `hub-v2-req` signature headers.
+    ///
+    /// # Errors
+    /// Returns an explicit error string on transport, timeout, redirect, or framing failure.
+    pub fn request_raw(
+        &self,
+        method: &str,
+        path: &str,
+        query: &str,
+        extra_headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<HttpReply, String> {
+        let mut headers = vec![("Host".into(), self.origin.authority.clone())];
+        headers.extend(extra_headers.iter().cloned());
+        let res = self.execute(method, path, query, &headers, body);
+        for (_, v) in &mut headers {
+            v.zeroize();
+        }
+        res
+    }
+
     /// Sends a canonically signed `hub-v2-req` request using `identity`.
     ///
     /// # Errors
@@ -270,7 +369,11 @@ impl HubClient {
             ("Content-Type".into(), "application/json".into()),
         ];
         headers.extend(extra_headers.iter().cloned());
-        self.execute(method, path, query, &headers, body)
+        let res = self.execute(method, path, query, &headers, body);
+        for (_, v) in &mut headers {
+            v.zeroize();
+        }
+        res
     }
 
     fn execute(
@@ -409,16 +512,19 @@ fn write_request(
         if k.bytes().any(|b| matches!(b, b'\r' | b'\n' | b':'))
             || v.bytes().any(|b| matches!(b, b'\r' | b'\n'))
         {
+            head.zeroize();
             return Err("invalid HTTP header characters".into());
         }
         let _ = write!(head, "{k}: {v}\r\n");
     }
     head.push_str("\r\n");
-    stream
+    let send_res = stream
         .write_all(head.as_bytes())
         .and_then(|()| stream.write_all(body))
         .and_then(|()| stream.flush())
-        .map_err(|e| format!("failed to send hub request: {e}"))
+        .map_err(|e| format!("failed to send hub request: {e}"));
+    head.zeroize();
+    send_res
 }
 
 fn read_response(stream: &mut ClientStream) -> Result<HttpReply, String> {
@@ -709,4 +815,39 @@ pub fn format_uuid(id: &[u8; 16]) -> String {
         &h[16..20],
         &h[20..32]
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_endpoint_for_origin, parse_hub_origin};
+
+    #[test]
+    fn endpoint_parser_enforces_exact_origin_and_allows_path_query() {
+        let issuer = parse_hub_origin("https://auth.example.com").unwrap();
+        let ep = parse_endpoint_for_origin(
+            "https://AUTH.example.com:443/oauth/token?tenant=t1",
+            &issuer,
+        )
+        .unwrap();
+        assert_eq!(ep.origin.canonical_origin, "https://auth.example.com");
+        assert_eq!(ep.path, "/oauth/token");
+        assert_eq!(ep.query, "tenant=t1");
+
+        assert!(
+            parse_endpoint_for_origin("https://evil.example.com/oauth/token", &issuer).is_err()
+        );
+        assert!(parse_endpoint_for_origin("http://auth.example.com/oauth/token", &issuer).is_err());
+        assert!(
+            parse_endpoint_for_origin("https://auth.example.com:8443/oauth/token", &issuer)
+                .is_err()
+        );
+        assert!(
+            parse_endpoint_for_origin("https://user@auth.example.com/oauth/token", &issuer)
+                .is_err()
+        );
+        assert!(
+            parse_endpoint_for_origin("https://auth.example.com/oauth/token#frag", &issuer)
+                .is_err()
+        );
+    }
 }
