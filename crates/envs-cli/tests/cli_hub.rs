@@ -393,7 +393,7 @@ fn post_internal_refresh(
     })
     .unwrap();
     let sig = hex_lower(&id.sign(&sign_in));
-    let mut req = format!(
+    let req = format!(
         "POST /v2/entitlements/refresh HTTP/1.1\r\nHost: {authority}\r\n\
          Content-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\
          X-Envs-Internal-Secret: {internal_secret}\r\n\
@@ -404,9 +404,9 @@ fn post_internal_refresh(
     let mut stream = TcpStream::connect(addr).expect("connect internal refresh");
     stream.write_all(req.as_bytes()).unwrap();
     stream.write_all(&body).unwrap();
-    req.clear();
-    stream.read_to_string(&mut req).unwrap();
-    assert!(req.starts_with("HTTP/1.1 200"), "refresh failed: {req}");
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 200"), "refresh failed: {resp}");
 }
 
 fn create_test_oidc_and_webhook(state: &Path, cat: &str, id: &str) -> (String, String) {
