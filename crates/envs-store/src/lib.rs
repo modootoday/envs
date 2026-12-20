@@ -3,6 +3,7 @@
 
 pub mod error;
 pub mod file;
+pub mod hub_trust;
 pub mod ids;
 pub mod import_v4;
 pub mod keys;
@@ -18,6 +19,7 @@ mod write;
 
 pub use error::{ReadError, ReplayError, StoreError};
 pub use file::{Catalog, Expect, LogRow};
+pub use hub_trust::{HubPinRecord, HubReceiptState, PinnedHubKey};
 pub use keys::{Keys, Unlock};
 pub use ledger::{
     CatalogEntryRef, DriftEntry, DriftKind, DriftReport, PushLedger, PushLedgerEntry,

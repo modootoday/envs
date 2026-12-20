@@ -108,7 +108,7 @@ pub fn path_key(path: &Path) -> Result<String, StoreError> {
 }
 
 /// Refuses a trust directory or record that group or other can read or write.
-fn private(meta: &fs::Metadata, what: &'static str) -> Result<(), StoreError> {
+pub(crate) fn private(meta: &fs::Metadata, what: &'static str) -> Result<(), StoreError> {
     if platform::open_to_others(meta) {
         Err(StoreError::TrustRecord(what))
     } else {
@@ -140,7 +140,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
 }
 
 /// Held while a record is loaded, compared and saved; released when dropped.
-struct StoreLock {
+pub(crate) struct StoreLock {
     _file: fs::File,
 }
 
@@ -161,13 +161,17 @@ impl TrustStore {
         })
     }
 
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn file_of(&self, genesis_hash: &Hash) -> PathBuf {
         self.dir
             .join(format!("{}{SUFFIX}", envs_crypto::hex::lower(genesis_hash)))
     }
 
     /// An exclusive advisory lock over the whole store.
-    fn lock(&self) -> Result<StoreLock, StoreError> {
+    pub(crate) fn lock(&self) -> Result<StoreLock, StoreError> {
         let file = platform::private_file(
             OpenOptions::new()
                 .read(true)
