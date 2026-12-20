@@ -757,3 +757,299 @@ fn rejected_genesis_does_not_poison_durable_nonce_store() {
     );
     srv.stop();
 }
+
+fn start_server_with_authority(
+    data_root: &Path,
+    allowed: BTreeSet<String>,
+    secret: Option<&str>,
+    authority: &str,
+) -> RunningServer {
+    let mut cfg = make_cfg(data_root, allowed, secret, 64);
+    authority.clone_into(&mut cfg.hub_authority);
+    cfg.hub_origin = format!("http://{authority}");
+    let app = HubApp::open(cfg).unwrap();
+    RunningServer::bind_and_serve("127.0.0.1:0", &app).unwrap()
+}
+
+#[test]
+fn internal_state_snapshot_and_hydrate_round_trip() {
+    let (hdir_a, hdir_b) = (ScratchDir::new("h-sync-a"), ScratchDir::new("h-sync-b"));
+    let cdir = ScratchDir::new("c-sync");
+    let owner = Identity::generate().unwrap();
+    let allowed = BTreeSet::from([owner.fingerprint()]);
+    let secret = "internal-sync-secret";
+    let (srv_a, auth_a, _) = start_server(hdir_a.path(), allowed.clone(), Some(secret), 64);
+    let addr_a = srv_a.local_addr();
+
+    let ta = TrustStore::new(&cdir.path().join("ta")).unwrap();
+    let mut sa = Session::create(&cdir.path().join("a.db"), &owner, "o", ta).unwrap();
+    sa.set_create(&owner, "prod", &[]).unwrap();
+    sa.version_put(&owner, "prod", "API_KEY", b"v1", &PutOptions::default())
+        .unwrap();
+    let rows = sa.catalog().rows().unwrap();
+    let blobs = sa.catalog().blob_hashes().unwrap();
+    let (cat_id, _, create_body) = create_json(&sa);
+    let create_hdrs = sign_req(
+        &owner,
+        &auth_a,
+        "POST",
+        "/v2/catalogs",
+        "",
+        &create_body,
+        None,
+    );
+    let mut create_sec = create_hdrs.clone();
+    create_sec.push(("X-Envs-Internal-Secret".into(), secret.into()));
+    assert_eq!(
+        http_req(addr_a, "POST", "/v2/catalogs", &create_sec, &create_body).0,
+        201
+    );
+
+    let g_hash = sa.state().hash_at(1).unwrap();
+    let delta_body = append_json(&rows[1..], &sa, 1, &g_hash, &blobs);
+    let ep = format!("/v2/catalogs/{cat_id}/entries");
+    assert_eq!(
+        post_cat_signed(addr_a, &owner, &auth_a, &ep, Some(&cat_id), &delta_body).0,
+        200
+    );
+
+    let state_path = format!("/v2/internal/state/{cat_id}");
+    assert_eq!(
+        http_req(
+            addr_a,
+            "GET",
+            &state_path,
+            &[("Host".into(), auth_a.clone())],
+            &[]
+        )
+        .0,
+        401
+    );
+    let (st, snap_raw) = http_req(
+        addr_a,
+        "GET",
+        &state_path,
+        &[
+            ("Host".into(), auth_a.clone()),
+            ("X-Envs-Internal-Secret".into(), secret.into()),
+        ],
+        &[],
+    );
+    assert_eq!(st, 200);
+    let snap: Value = serde_json::from_slice(&snap_raw).unwrap();
+    assert_eq!(
+        (snap["has_catalog"].as_bool(), snap["head_seq"].as_u64()),
+        (Some(true), Some(sa.state().head_seq()))
+    );
+    srv_a.stop();
+
+    verify_hydrated_server(
+        hdir_b.path(),
+        allowed,
+        secret,
+        &auth_a,
+        &owner,
+        &cat_id,
+        &snap,
+        &sa,
+        &create_hdrs,
+        &create_body,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_hydrated_server(
+    dir_b: &Path,
+    allowed: BTreeSet<String>,
+    secret: &str,
+    auth: &str,
+    owner: &Identity,
+    cat_id: &str,
+    snap: &Value,
+    sa: &Session,
+    create_hdrs: &[(String, String)],
+    create_body: &[u8],
+) {
+    let srv_b = start_server_with_authority(dir_b, allowed, Some(secret), auth);
+    let addr_b = srv_b.local_addr();
+    let state_path = format!("/v2/internal/state/{cat_id}");
+    let sec_hdrs = [
+        ("Host".into(), auth.to_owned()),
+        ("X-Envs-Internal-Secret".into(), secret.to_owned()),
+    ];
+    let (pre_st, pre_raw) = http_req(addr_b, "GET", &state_path, &sec_hdrs, &[]);
+    let pre_snap: Value = serde_json::from_slice(&pre_raw).unwrap();
+    assert_eq!(
+        (
+            pre_st,
+            pre_snap["has_catalog"].as_bool(),
+            pre_snap["catalog_b64"].is_null(),
+            pre_snap["head_seq"].as_u64()
+        ),
+        (200, Some(false), true, Some(0))
+    );
+    let pre_hydrate = serde_json::to_vec(&json!({
+        "catalog_b64": Value::Null,
+        "control_b64": pre_snap["control_b64"],
+    }))
+    .unwrap();
+    let (pre_post_st, pre_post_raw) =
+        http_req(addr_b, "POST", &state_path, &sec_hdrs, &pre_hydrate);
+    let pre_post_val: Value = serde_json::from_slice(&pre_post_raw).unwrap();
+    assert_eq!(
+        (pre_post_st, pre_post_val["has_catalog"].as_bool()),
+        (200, Some(false))
+    );
+    let first_bad = serde_json::to_vec(&json!({
+        "catalog_b64": B64.encode(b"not-sqlite"),
+        "control_b64": pre_snap["control_b64"],
+    }))
+    .unwrap();
+    assert_eq!(
+        http_req(addr_b, "POST", &state_path, &sec_hdrs, &first_bad).0,
+        400
+    );
+    assert_eq!(
+        get_cat_signed(
+            addr_b,
+            owner,
+            auth,
+            &format!("/v2/catalogs/{cat_id}/head"),
+            cat_id
+        )
+        .0,
+        404
+    );
+    let hydrate_body = serde_json::to_vec(&json!({
+        "catalog_b64": snap["catalog_b64"],
+        "control_b64": snap["control_b64"],
+    }))
+    .unwrap();
+    assert_eq!(
+        http_req(addr_b, "POST", &state_path, &sec_hdrs, &hydrate_body).0,
+        200
+    );
+
+    let (head_st, head_raw) = get_cat_signed(
+        addr_b,
+        owner,
+        auth,
+        &format!("/v2/catalogs/{cat_id}/head"),
+        cat_id,
+    );
+    assert_eq!(head_st, 200);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&head_raw).unwrap()["head_seq"].as_u64(),
+        Some(sa.state().head_seq())
+    );
+    let mut replay_hdrs = create_hdrs.to_vec();
+    replay_hdrs.push(("X-Envs-Internal-Secret".into(), secret.into()));
+    let (rep_st, rep_raw) = http_req(addr_b, "POST", "/v2/catalogs", &replay_hdrs, create_body);
+    assert_eq!(
+        (
+            rep_st,
+            serde_json::from_slice::<Value>(&rep_raw).unwrap()["error"]["code"].as_str()
+        ),
+        (401, Some("replayed_nonce"))
+    );
+
+    verify_invalid_hydrates(
+        addr_b,
+        auth,
+        &sec_hdrs,
+        &state_path,
+        &pre_snap,
+        snap,
+        sa.state().head_seq(),
+        &replay_hdrs,
+        create_body,
+    );
+    srv_b.stop();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_invalid_hydrates(
+    addr_b: SocketAddr,
+    auth: &str,
+    sec_hdrs: &[(String, String)],
+    state_path: &str,
+    pre_snap: &Value,
+    snap: &Value,
+    expected_seq: u64,
+    replay_hdrs: &[(String, String)],
+    create_body: &[u8],
+) {
+    let bad_hydrate = serde_json::to_vec(&json!({
+        "catalog_b64": B64.encode(b"not-sqlite"),
+        "control_b64": pre_snap["control_b64"],
+    }))
+    .unwrap();
+    assert_eq!(
+        http_req(addr_b, "POST", state_path, sec_hdrs, &bad_hydrate).0,
+        400
+    );
+    let bad_ctrl_hydrate = serde_json::to_vec(&json!({
+        "catalog_b64": snap["catalog_b64"],
+        "control_b64": B64.encode(b"not-sqlite"),
+    }))
+    .unwrap();
+    assert_eq!(
+        http_req(addr_b, "POST", state_path, sec_hdrs, &bad_ctrl_hydrate).0,
+        400
+    );
+    let mut wal_ctrl = B64
+        .decode(pre_snap["control_b64"].as_str().unwrap())
+        .unwrap();
+    wal_ctrl[18] = 2;
+    wal_ctrl[19] = 2;
+    let wal_hydrate = serde_json::to_vec(&json!({
+        "catalog_b64": snap["catalog_b64"],
+        "control_b64": B64.encode(wal_ctrl),
+    }))
+    .unwrap();
+    assert_eq!(
+        http_req(addr_b, "POST", state_path, sec_hdrs, &wal_hydrate).0,
+        400
+    );
+    let (preserved_st, preserved_raw) =
+        http_req(addr_b, "POST", "/v2/catalogs", replay_hdrs, create_body);
+    assert_eq!(
+        (
+            preserved_st,
+            serde_json::from_slice::<Value>(&preserved_raw).unwrap()["error"]["code"].as_str()
+        ),
+        (401, Some("replayed_nonce"))
+    );
+    assert_eq!(
+        http_req(
+            addr_b,
+            "POST",
+            state_path,
+            &[("Host".into(), auth.to_owned())],
+            &bad_hydrate
+        )
+        .0,
+        401
+    );
+    assert_eq!(
+        http_req(addr_b, "GET", &format!("{state_path}/extra"), sec_hdrs, &[]).0,
+        404
+    );
+    assert_eq!(
+        http_req(
+            addr_b,
+            "GET",
+            "/v2/internal/state/not-a-uuid",
+            sec_hdrs,
+            &[]
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&http_req(addr_b, "GET", state_path, sec_hdrs, &[]).1)
+            .unwrap()["head_seq"]
+            .as_u64(),
+        Some(expected_seq)
+    );
+}

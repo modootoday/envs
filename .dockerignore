@@ -1,0 +1,12 @@
+.git
+target
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.sqlite-journal
+**/*.tmp
+**/*.key
+**/*.pem
+.env
+.env.*
+node_modules

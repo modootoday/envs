@@ -1,7 +1,7 @@
 //! Bounded fail-closed request nonce replay store with durable SQLite backing for mutating
 //! control-plane endpoints (`docs/protocol/hub-v2.md` section 3.3).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::error::ServerError;
@@ -29,26 +29,87 @@ impl NonceStore {
         }
     }
 
-    /// Preloads unexpired durable nonces from `control.sqlite` after restart.
+    /// Returns configured maximum capacity.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Returns configured nonce TTL in milliseconds.
+    #[must_use]
+    pub const fn ttl_ms(&self) -> i64 {
+        self.ttl_ms
+    }
+
+    /// Preloads unexpired durable nonces from `control.sqlite` after startup,
+    /// clamping expiration to `now_ms + ttl_ms` and enforcing exact `self.capacity`.
     ///
     /// # Errors
-    /// Returns `ServerError` when reading SQLite fails or active durable nonces exceed capacity.
+    /// Returns `ServerError` when reading SQLite fails or combined nonces exceed capacity.
     pub fn load_durable(&self, control_db: &ControlDb, now_ms: i64) -> Result<(), ServerError> {
         let rows = control_db.load_active_nonces(now_ms)?;
+        self.merge_clamped(&rows, now_ms)
+    }
+
+    /// Holds the `NonceStore` lock before `ControlDb` while verifying capacity, running `apply`
+    /// (which mutates `control.sqlite` / catalog DB), and updating RAM only upon commit success.
+    ///
+    /// Preserves canonical global lock order (`CatalogPool -> CatalogHandle -> NonceStore -> ControlDb`).
+    ///
+    /// # Errors
+    /// Returns `503 nonce_cache_saturated` on capacity overflow or propagates `apply` errors.
+    pub fn with_hydrate_commit<F, T>(
+        &self,
+        rows: &[(String, String, i64)],
+        now_ms: i64,
+        apply: F,
+    ) -> Result<T, ServerError>
+    where
+        F: FnOnce() -> Result<T, ServerError>,
+    {
+        let max_exp = now_utc_expiry(now_ms, self.ttl_ms)?;
         let mut guard = self
             .seen
             .lock()
             .map_err(|_| ServerError::Internal("nonce store mutex poisoned".into()))?;
-        if rows.len() > self.capacity {
+        guard.retain(|_, exp| *exp > now_ms);
+        let incoming_new = count_incoming_unique(&guard, rows, now_ms);
+        if guard.len().saturating_add(incoming_new) > self.capacity {
             return Err(ServerError::ServiceUnavailable {
                 code: "nonce_cache_saturated",
                 message: "durable nonce count exceeds cache capacity".into(),
                 retry_after_secs: Some(60),
             });
         }
-        for (signer, nonce, expires_at_ms) in rows {
-            guard.insert((signer, nonce), expires_at_ms);
+        let outcome = apply()?;
+        insert_clamped_rows(&mut guard, rows, now_ms, max_exp);
+        Ok(outcome)
+    }
+
+    /// Merges clamped active nonces into memory.
+    ///
+    /// # Errors
+    /// Returns `503 nonce_cache_saturated` if combined unique active nonces exceed `self.capacity`.
+    pub fn merge_clamped(
+        &self,
+        rows: &[(String, String, i64)],
+        now_ms: i64,
+    ) -> Result<(), ServerError> {
+        let max_exp = now_utc_expiry(now_ms, self.ttl_ms)?;
+        let mut guard = self
+            .seen
+            .lock()
+            .map_err(|_| ServerError::Internal("nonce store mutex poisoned".into()))?;
+        guard.retain(|_, exp| *exp > now_ms);
+        let incoming_new = count_incoming_unique(&guard, rows, now_ms);
+        if guard.len().saturating_add(incoming_new) > self.capacity {
+            return Err(ServerError::ServiceUnavailable {
+                code: "nonce_cache_saturated",
+                message: "durable nonce count exceeds cache capacity".into(),
+                retry_after_secs: Some(60),
+            });
         }
+        insert_clamped_rows(&mut guard, rows, now_ms, max_exp);
         Ok(())
     }
 
@@ -101,6 +162,38 @@ impl NonceStore {
         }
         guard.insert(key, expires_at_ms);
         Ok(())
+    }
+}
+
+fn count_incoming_unique(
+    guard: &HashMap<(String, String), i64>,
+    rows: &[(String, String, i64)],
+    now_ms: i64,
+) -> usize {
+    let mut distinct: HashSet<(&str, &str)> = HashSet::new();
+    for (s, n, exp) in rows {
+        if *exp > now_ms && !guard.contains_key(&(s.clone(), n.clone())) {
+            distinct.insert((s.as_str(), n.as_str()));
+        }
+    }
+    distinct.len()
+}
+
+fn insert_clamped_rows(
+    guard: &mut HashMap<(String, String), i64>,
+    rows: &[(String, String, i64)],
+    now_ms: i64,
+    max_exp: i64,
+) {
+    for (signer, nonce, expires_at_ms) in rows {
+        if *expires_at_ms > now_ms {
+            let key = (signer.clone(), nonce.clone());
+            let clamped = (*expires_at_ms).min(max_exp);
+            guard
+                .entry(key)
+                .and_modify(|e| *e = (*e).max(clamped))
+                .or_insert(clamped);
+        }
     }
 }
 
