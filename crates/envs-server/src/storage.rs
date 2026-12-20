@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 CREATE TABLE IF NOT EXISTS oidc_bindings (
     binding_id TEXT PRIMARY KEY,
     catalog_id TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'generic',
     issuer TEXT NOT NULL,
     subject TEXT,
     claims_json TEXT NOT NULL,
@@ -149,6 +150,7 @@ impl ControlDb {
         harden_control_conn(&conn)?;
         conn.execute_batch(CONTROL_SCHEMA_SQL)
             .map_err(|e| ServerError::Internal(format!("init control schema: {e}")))?;
+        migrate_control_schema(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -335,6 +337,41 @@ impl ControlDb {
             }
         }
         Ok(())
+    }
+
+    /// Reads catalog entitlement/control metadata row, if present.
+    ///
+    /// # Errors
+    /// Returns `ServerError::Internal` on SQLite failure.
+    pub fn catalog_control(
+        &self,
+        catalog_id: &str,
+    ) -> Result<Option<CatalogControlRow>, ServerError> {
+        let guard = self.lock_conn()?;
+        guard
+            .query_row(
+                "SELECT catalog_id, genesis_hash, entitled_until, team_sharing, sync_paused FROM catalogs WHERE catalog_id = ?1",
+                params![catalog_id],
+                |r| {
+                    Ok(CatalogControlRow {
+                        catalog_id: r.get(0)?,
+                        genesis_hash: r.get(1)?,
+                        entitled_until: r.get(2)?,
+                        team_sharing: r.get::<_, i64>(3)? != 0,
+                        sync_paused: r.get::<_, i64>(4)? != 0,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| ServerError::Internal(format!("query catalog control row: {e}")))
+    }
+
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, ServerError>,
+    ) -> Result<T, ServerError> {
+        let guard = self.lock_conn()?;
+        f(&guard)
     }
 
     fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ServerError> {
@@ -804,6 +841,39 @@ pub fn check_member_role(
         });
     }
     Ok((id_rec.ed25519, role))
+}
+
+/// Returns `true` iff `blob_hash` is referenced by a non-destroyed version in `allowed_sets`.
+#[must_use]
+pub fn is_blob_in_set_scope(
+    state: &CatalogState,
+    blob_hash: &Hash,
+    allowed_sets: &BTreeSet<Uuid>,
+) -> bool {
+    state.secrets.values().any(|sec| {
+        allowed_sets.contains(&sec.set_id)
+            && sec
+                .versions
+                .iter()
+                .any(|ver| ver.state != State::Destroyed && ver.payload_hash == *blob_hash)
+    })
+}
+
+fn migrate_control_schema(conn: &Connection) -> Result<(), ServerError> {
+    let has_provider: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('oidc_bindings') WHERE name = 'provider'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| ServerError::Internal(format!("inspect oidc_bindings schema: {e}")))?;
+    if has_provider == 0 {
+        conn.execute_batch(
+            "ALTER TABLE oidc_bindings ADD COLUMN provider TEXT NOT NULL DEFAULT 'generic';",
+        )
+        .map_err(|e| ServerError::Internal(format!("migrate oidc_bindings.provider: {e}")))?;
+    }
+    Ok(())
 }
 
 fn harden_control_conn(conn: &Connection) -> Result<(), ServerError> {

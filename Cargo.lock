@@ -690,10 +690,15 @@ dependencies = [
  "envs-crypto",
  "envs-store",
  "httparse",
+ "ring",
  "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "subtle",
+ "url",
  "zeroize",
 ]
 
