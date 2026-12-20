@@ -83,7 +83,150 @@ jobs:
         with:
           toolchain: 1.99.0
           targets: ${{ matrix.target }}
-      - shell: bash
+      - name: Build (Linux, Ubuntu 22.04 baseline)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          BUILD_IMAGE: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          RUSTUP_DIR="$(rustup show home)"
+          TOOLCHAIN_BIN="$(dirname "$(rustup which cargo)")"
+          TOOLCHAIN_REL="${TOOLCHAIN_BIN#"$RUSTUP_DIR"/}"
+          test "$TOOLCHAIN_REL" != "$TOOLCHAIN_BIN"
+          CARGO_WORK_DIR="$RUNNER_TEMP/cargo-home"
+          mkdir -p "$CARGO_WORK_DIR"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v "$RUSTUP_DIR:/rustup:ro" \
+            -v "$CARGO_WORK_DIR:/cargo" \
+            -w /work \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -e RUSTUP_HOME=/rustup \
+            -e CARGO_HOME=/cargo \
+            -e CARGO_TERM_COLOR=always \
+            -e TOOLCHAIN_REL="$TOOLCHAIN_REL" \
+            -e TARGET="$TARGET" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            "$BUILD_IMAGE" \
+            bash -euo pipefail -c '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends -qq build-essential ca-certificates pkg-config
+              export HOME=/tmp
+              export PATH="/rustup/$TOOLCHAIN_REL:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+              exec setpriv --reuid="$HOST_UID" --regid="$HOST_GID" --clear-groups --no-new-privs -- \
+                cargo build --release --locked -p envs-cli --target "$TARGET"
+            '
+      - name: Verify Linux ABI ceiling
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BINARY: ${{ matrix.binary }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/$BINARY"
+          test -x "$bin"
+          ver_out="$("$bin" --version)"
+          test "$ver_out" = "envs $VERSION"
+
+          dyn_out="$(readelf -d "$bin")"
+          needed_libs="$(printf '%s\n' "$dyn_out" | awk '/\(NEEDED\)/{lib=$NF; gsub(/[][]/, "", lib); print lib}')"
+          test -n "$needed_libs"
+          for lib in $needed_libs; do
+            case "$lib" in
+              libstdc++.so.6|libgcc_s.so.1|libm.so.6|libc.so.6|ld-linux-x86-64.so.2|ld-linux-aarch64.so.1) ;;
+              *)
+                echo "::error::Linux binary $bin links unexpected DT_NEEDED library: $lib"
+                exit 1
+                ;;
+            esac
+          done
+
+          objdump_out="$(objdump -p "$bin")"
+          ver_tokens="$(printf '%s\n' "$objdump_out" | awk '/^Version References:/{in_vr=1; next} in_vr && /^[^ ]/{exit} in_vr && /^    0x/{print $4}')"
+          test -n "$ver_tokens"
+
+          saw_glibc=0
+          saw_glibcxx=0
+          max_glibc=""
+          max_glibcxx=""
+          max_cxxabi=""
+          max_gcc=""
+
+          check_ceiling() {
+            local ver="$1" ceiling="$2"
+            [[ "$ver" =~ ^[0-9]+(\.[0-9]+)+$ ]] || return 1
+            local top
+            top="$(printf '%s\n%s\n' "$ver" "$ceiling" | sort -V | tail -n 1)"
+            [ "$top" = "$ceiling" ]
+          }
+
+          max_of() {
+            local cur="$1" cand="$2"
+            if [ -z "$cur" ]; then
+              printf '%s' "$cand"
+            else
+              printf '%s\n%s\n' "$cur" "$cand" | sort -V | tail -n 1
+            fi
+          }
+
+          for tok in $ver_tokens; do
+            case "$tok" in
+              GLIBC_PRIVATE|GLIBC_ABI_*)
+                echo "::error::Linux binary $bin uses forbidden glibc ABI symbol version: $tok"
+                exit 1
+                ;;
+              GLIBC_*)
+                ver="${tok#GLIBC_}"
+                if ! check_ceiling "$ver" "2.35"; then
+                  echo "::error::Linux binary $bin requires $tok which exceeds GLIBC_2.35 ceiling"
+                  exit 1
+                fi
+                saw_glibc=1
+                max_glibc="$(max_of "$max_glibc" "$ver")"
+                ;;
+              GLIBCXX_*)
+                ver="${tok#GLIBCXX_}"
+                if ! check_ceiling "$ver" "3.4.30"; then
+                  echo "::error::Linux binary $bin requires $tok which exceeds GLIBCXX_3.4.30 ceiling"
+                  exit 1
+                fi
+                saw_glibcxx=1
+                max_glibcxx="$(max_of "$max_glibcxx" "$ver")"
+                ;;
+              CXXABI_*)
+                ver="${tok#CXXABI_}"
+                if ! check_ceiling "$ver" "1.3.13"; then
+                  echo "::error::Linux binary $bin requires $tok which exceeds CXXABI_1.3.13 ceiling"
+                  exit 1
+                fi
+                max_cxxabi="$(max_of "$max_cxxabi" "$ver")"
+                ;;
+              GCC_*)
+                ver="${tok#GCC_}"
+                if ! check_ceiling "$ver" "12.0.0"; then
+                  echo "::error::Linux binary $bin requires $tok which exceeds GCC_12.0.0 ceiling"
+                  exit 1
+                fi
+                max_gcc="$(max_of "$max_gcc" "$ver")"
+                ;;
+              *)
+                echo "::error::Linux binary $bin requires unexpected ABI version reference: $tok"
+                exit 1
+                ;;
+            esac
+          done
+
+          test "$saw_glibc" -eq 1
+          test "$saw_glibcxx" -eq 1
+          echo "Verified ABI ceiling for $bin: GLIBC_${max_glibc} (<= 2.35), GLIBCXX_${max_glibcxx} (<= 3.4.30), CXXABI_${max_cxxabi:-none} (<= 1.3.13), GCC_${max_gcc:-none} (<= 12.0.0)"
+      - name: Build (macOS / Windows)
+        if: runner.os != 'Linux'
+        shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: cargo build --release --locked -p envs-cli --target "$TARGET"
