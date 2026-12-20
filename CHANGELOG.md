@@ -6,6 +6,12 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.0.0-rc.2] - 2026-12-20
+
+- CI/release fix: explicitly set `shell: bash` on the cross-platform `cargo build` step in
+  `.github/workflows/release.yml` so Windows (`windows-2025`) expands `$TARGET` cleanly instead of
+  running under PowerShell.
+
 ## [1.0.0-rc.1] - 2026-12-20
 
 - `envs-lua`: Sandboxed Luau host with instruction/time/memory budgets, `SecretStore`/`SecretRef`
