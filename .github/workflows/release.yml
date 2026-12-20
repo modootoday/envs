@@ -83,7 +83,8 @@ jobs:
         with:
           toolchain: 1.99.0
           targets: ${{ matrix.target }}
-      - env:
+      - shell: bash
+        env:
           TARGET: ${{ matrix.target }}
         run: cargo build --release --locked -p envs-cli --target "$TARGET"
       - name: Archive
