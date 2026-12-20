@@ -9,6 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::Deserialize;
 use serde_json::json;
+use zeroize::Zeroize;
 
 use envs_core::op::{Hash, Op, State, decode_entry};
 use envs_crypto::hex::lower as hex_lower;
@@ -25,20 +26,22 @@ use crate::catalog::{
     CommonOpts, consume_common_flag, load_optional_profile, open_session, open_trust_store,
     report_store_error, resolve_catalog_path, unlock_resolved_identity,
 };
-use crate::hub_admin;
 use crate::hub_client::{
     HttpReply, HubClient, format_uuid, parse_hub_origin, verify_and_record_receipt,
     verify_receipt_in_memory,
 };
+use crate::{hub_admin, hub_auth};
 
 const MAX_PULL_PAGES: usize = 10_000;
 
 pub const USAGE: &str = "\
-Usage: envs hub link <origin> [--register] [common]
+Usage: envs hub auth <login|status|logout> ...
+       envs hub link <origin> [--register] [common]
        envs hub link --unlink [common]
        envs hub push [common]
        envs hub pull [common]
        envs hub status [common]
+       envs hub refresh [common]
        envs hub schedule set <set|uuid> --interval <days> [--warn <days>] [common]
        envs hub oidc <list|add|rm> ...
        envs hub webhook <list|add|rm> ...
@@ -102,10 +105,12 @@ pub fn run(
         return ExitCode::from(2);
     };
     match sub.as_str() {
+        "auth" => hub_auth::run(args, env, input, out, err),
         "link" => run_link(args, env, input, out, err),
         "push" => run_push(args, env, input, out, err),
         "pull" => run_pull(args, env, input, out, err),
         "status" => run_status(args, env, input, out, err),
+        "refresh" => run_refresh(args, env, input, out, err),
         "-h" | "--help" | "help" => {
             let _ = writeln!(out, "{USAGE}");
             ExitCode::SUCCESS
@@ -276,6 +281,7 @@ fn run_link(
         return ExitCode::FAILURE;
     };
     link_to_hub(
+        env,
         &session,
         &trust,
         id_key.identity(),
@@ -286,7 +292,9 @@ fn run_link(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn link_to_hub(
+    env: &Env,
     session: &Session,
     trust: &TrustStore,
     identity: &Identity,
@@ -333,7 +341,14 @@ fn link_to_hub(
     }
     let cat_id = format_uuid(&pin.catalog_id);
     let reply = if register {
-        match register_catalog_request(&client, identity, session, &cat_id) {
+        match register_catalog_request(
+            env,
+            &client,
+            identity,
+            session,
+            &origin.canonical_origin,
+            &cat_id,
+        ) {
             Ok(r) => r,
             Err(msg) => {
                 let _ = writeln!(err, "envs: {msg}");
@@ -483,9 +498,11 @@ fn decode_pinned_key(info: HealthKeyInfo) -> Result<PinnedHubKey, String> {
 }
 
 fn register_catalog_request(
+    env: &Env,
     client: &HubClient,
     identity: &Identity,
     session: &Session,
+    canonical_origin: &str,
     cat_id: &str,
 ) -> Result<HttpReply, String> {
     let rows = session.catalog().rows().map_err(|e| e.to_string())?;
@@ -499,7 +516,26 @@ fn register_catalog_request(
         "signature": hex_lower(&genesis_row.sig),
     });
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
-    client.request_signed(identity, "POST", "/v2/catalogs", "", None, &bytes, &[])
+    let mut extra_headers = Vec::new();
+    if let Some(token) = hub_auth::resolve_hub_bearer_token(env, canonical_origin)? {
+        extra_headers.push((
+            "Authorization".to_owned(),
+            format!("Bearer {}", token.as_str()),
+        ));
+    }
+    let reply = client.request_signed(
+        identity,
+        "POST",
+        "/v2/catalogs",
+        "",
+        None,
+        &bytes,
+        &extra_headers,
+    );
+    for (_, mut v) in extra_headers {
+        v.zeroize();
+    }
+    reply
 }
 
 #[derive(Deserialize)]
@@ -1049,4 +1085,95 @@ fn print_status_summary(
         meta.member_count,
         meta.schedules.len()
     );
+}
+
+#[derive(Deserialize)]
+struct RefreshRespView {
+    ok: bool,
+    catalog_id: String,
+    sync_paused: bool,
+}
+
+fn run_refresh(
+    args: impl Iterator<Item = String>,
+    env: &Env,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> ExitCode {
+    let common = match parse_common_only(args) {
+        Ok(c) => c,
+        Err(msg) => {
+            let _ = writeln!(err, "envs: {msg}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let Ok(ctx) = open_hub_ctx(&common, env, input, err) else {
+        return ExitCode::FAILURE;
+    };
+    let token = match hub_auth::resolve_hub_bearer_token(env, &ctx.pin.hub_origin) {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            let _ = writeln!(
+                err,
+                "envs: hub refresh requires bearer authentication; run `envs hub auth login {} --issuer <url> --client-id <id>` or set ENVS_HUB_BEARER_TOKEN",
+                ctx.pin.hub_origin
+            );
+            return ExitCode::FAILURE;
+        }
+        Err(msg) => {
+            let _ = writeln!(err, "envs: {msg}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Ok(body) = serde_json::to_vec(&json!({ "catalog_id": ctx.catalog_id })) else {
+        let _ = writeln!(err, "envs: cannot serialize refresh payload");
+        return ExitCode::FAILURE;
+    };
+    let mut extra_headers = vec![(
+        "Authorization".to_owned(),
+        format!("Bearer {}", token.as_str()),
+    )];
+    let reply_res = ctx.client.request_signed(
+        ctx.identity.identity(),
+        "POST",
+        "/v2/entitlements/refresh",
+        "",
+        None,
+        &body,
+        &extra_headers,
+    );
+    for (_, mut v) in extra_headers.drain(..) {
+        v.zeroize();
+    }
+    let reply = match reply_res {
+        Ok(r) => r,
+        Err(msg) => {
+            let _ = writeln!(err, "envs: {msg}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if reply.status != 200 {
+        return report_http_err(&reply, err);
+    }
+    let Ok(resp) = serde_json::from_slice::<RefreshRespView>(&reply.body) else {
+        let _ = writeln!(
+            err,
+            "envs: malformed /v2/entitlements/refresh JSON from hub"
+        );
+        return ExitCode::FAILURE;
+    };
+    if !resp.ok || resp.catalog_id != ctx.catalog_id {
+        let _ = writeln!(
+            err,
+            "envs: /v2/entitlements/refresh rejected or mismatched catalog"
+        );
+        return ExitCode::FAILURE;
+    }
+    let _ = writeln!(
+        out,
+        "catalog_id: {}\nsync_paused: {}",
+        resp.catalog_id, resp.sync_paused
+    );
+    ExitCode::SUCCESS
 }

@@ -32,7 +32,7 @@ envs rotate (--set <set> [--revoke <fp>]... | --root) [--destroy-unreadable] [co
 envs backup --to <snapshot> [--catalog <path>] [--force]\n       \
 envs restore <snapshot> [--to <catalog> | --catalog <path>] [--force] [--trust]\n       \
 envs run [--set <set>] [common] -- <command> [args...]\n       \
-envs hub <link|push|pull|status|schedule|oidc|webhook|audit> ...\n       \
+envs hub <auth|link|push|pull|status|refresh|schedule|oidc|webhook|audit> ...\n       \
 envs doctor [--catalog <path>]\n       \
 envs import v4 <catalog.db> --identity <file> --to <new catalog>\n       \
 envs import v4 <catalog.db> --dry-run\n\n\
@@ -41,6 +41,16 @@ Common options: [--catalog <path>] [--identity <src>] [--force-plain]\n";
 /// `ENVS_KEK` as found in the environment.
 #[derive(Debug, Default)]
 pub enum Kek {
+    #[default]
+    Unset,
+    Text(zeroize::Zeroizing<String>),
+    /// Set, but not UTF-8: refused, never treated as unset.
+    NotUnicode,
+}
+
+/// `ENVS_HUB_BEARER_TOKEN` as found in the environment.
+#[derive(Debug, Default)]
+pub enum BearerTokenEnv {
     #[default]
     Unset,
     Text(zeroize::Zeroizing<String>),
@@ -63,6 +73,8 @@ pub struct Env {
     pub catalog: Option<String>,
     /// `ENVS_IDENTITY` default identity source override.
     pub identity: Option<String>,
+    /// `ENVS_HUB_BEARER_TOKEN` bearer token override for Hub v2 authentication.
+    pub hub_bearer_token: BearerTokenEnv,
 }
 
 pub fn run(

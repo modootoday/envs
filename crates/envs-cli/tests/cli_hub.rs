@@ -99,15 +99,28 @@ impl OutboundHttp for OfflineMockOutbound {
 }
 
 fn run_envs(state_dir: &Path, args: &[&str], stdin_data: &str) -> Output {
+    run_envs_with_env(state_dir, args, stdin_data, None)
+}
+
+fn run_envs_with_env(
+    state_dir: &Path,
+    args: &[&str],
+    stdin_data: &str,
+    bearer_override: Option<&str>,
+) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_envs"));
     cmd.args(args)
         .env("ENVS_STATE_DIR", state_dir)
         .env_remove("ENVS_CATALOG")
         .env_remove("ENVS_IDENTITY")
         .env_remove("ENVS_KEK")
+        .env_remove("ENVS_HUB_BEARER_TOKEN")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(tok) = bearer_override {
+        cmd.env("ENVS_HUB_BEARER_TOKEN", tok);
+    }
     let mut child = cmd.spawn().expect("spawn envs");
     if !stdin_data.is_empty() {
         child
@@ -842,4 +855,366 @@ fn cli_hub_rejects_rollback_equivocation_wrong_key_and_plaintext_http() {
 
     stop.store(true, Ordering::Relaxed);
     let _ = handle.join();
+}
+
+fn read_mock_http_req(conn: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
+    let _ = conn.set_nonblocking(false);
+    let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 4096];
+    let head_end = loop {
+        let n = conn.read(&mut buf).ok()?;
+        if n == 0 {
+            return None;
+        }
+        raw.extend_from_slice(&buf[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let head_str = String::from_utf8_lossy(&raw[..head_end]).into_owned();
+    let cl: usize = head_str
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case("content-length")
+                .then(|| v.trim().parse().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while raw.len() < head_end + cl {
+        let Ok(n) = conn.read(&mut buf) else { break };
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buf[..n]);
+    }
+    let path = head_str
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap_or("/")
+        .to_owned();
+    let body = raw[head_end..raw.len().min(head_end + cl)].to_vec();
+    Some((head_str, path, body))
+}
+
+fn write_mock_json_resp(conn: &mut TcpStream, status: u16, val: &Value) {
+    let payload = serde_json::to_vec(val).unwrap();
+    let hdr = format!(
+        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    );
+    let _ = conn.write_all(hdr.as_bytes());
+    let _ = conn.write_all(&payload);
+}
+
+fn spawn_mock_oauth_server(
+    access_tok: &'static str,
+    refresh_tok: &'static str,
+) -> (String, Arc<AtomicBool>, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+    let origin_c = origin.clone();
+    let token_calls = Arc::new(AtomicU64::new(0));
+    let handle = thread::spawn(move || {
+        while !stop_c.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut conn, _)) => {
+                    let Some((_, path, _)) = read_mock_http_req(&mut conn) else {
+                        continue;
+                    };
+                    let (st, val) = match path.as_str() {
+                        "/.well-known/oauth-authorization-server" => (
+                            200,
+                            json!({
+                                "issuer": origin_c,
+                                "device_authorization_endpoint": format!("{origin_c}/oauth/device"),
+                                "token_endpoint": format!("{origin_c}/oauth/token")
+                            }),
+                        ),
+                        "/oauth/device" => (
+                            200,
+                            json!({
+                                "device_code": "cli-dev-code",
+                                "user_code": "CLI-1234",
+                                "verification_uri": format!("{origin_c}/activate"),
+                                "expires_in": 120,
+                                "interval": 1
+                            }),
+                        ),
+                        "/oauth/token" => {
+                            if token_calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                                (400, json!({ "error": "authorization_pending" }))
+                            } else {
+                                (
+                                    200,
+                                    json!({
+                                        "access_token": access_tok,
+                                        "refresh_token": refresh_tok,
+                                        "expires_in": 3600,
+                                        "token_type": "Bearer"
+                                    }),
+                                )
+                            }
+                        }
+                        _ => (404, json!({})),
+                    };
+                    write_mock_json_resp(&mut conn, st, &val);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (origin, stop, handle)
+}
+
+type SeenAuthLog = Arc<Mutex<Vec<(String, Option<String>, bool)>>>;
+
+fn spawn_mock_bearer_hub_server() -> (String, SeenAuthLog, Arc<AtomicBool>, JoinHandle<()>) {
+    let seed: [u8; 32] = random::bytes().unwrap();
+    let hub_id_key = Identity::from_secrets(hkdf32(&seed, b"x"), &Key32::from_bytes(seed)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+    let origin_c = origin.clone();
+    let seen_auth: SeenAuthLog = Arc::new(Mutex::new(Vec::new()));
+    let seen_auth_c = Arc::clone(&seen_auth);
+
+    let handle = thread::spawn(move || {
+        while !stop_c.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut conn, _)) => {
+                    let Some((head_str, path, body_bytes)) = read_mock_http_req(&mut conn) else {
+                        continue;
+                    };
+                    let auth_hdr = head_str.lines().find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.trim()
+                            .eq_ignore_ascii_case("authorization")
+                            .then(|| v.trim().to_owned())
+                    });
+                    let has_sig = head_str
+                        .lines()
+                        .any(|l| l.to_ascii_lowercase().starts_with("x-envs-signature:"));
+                    seen_auth_c
+                        .lock()
+                        .unwrap()
+                        .push((path.clone(), auth_hdr, has_sig));
+
+                    let (st, val) =
+                        build_bearer_hub_reply(&path, &body_bytes, &origin_c, &hub_id_key);
+                    write_mock_json_resp(&mut conn, st, &val);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (origin, seen_auth, stop, handle)
+}
+
+fn build_bearer_hub_reply(
+    path: &str,
+    body_bytes: &[u8],
+    hub_origin: &str,
+    hub_id_key: &Identity,
+) -> (u16, Value) {
+    match path {
+        "/v2/health" => (
+            200,
+            json!({
+                "hub_id": "hub-oauth-test",
+                "hub_origin": hub_origin,
+                "protocol_version": 2,
+                "status": "ok",
+                "hub_keys": [{
+                    "key_id": "hub-k1",
+                    "ed25519_pubkey": hex_lower(&hub_id_key.ed25519_public())
+                }]
+            }),
+        ),
+        "/v2/catalogs" => {
+            let req: Value = serde_json::from_slice(body_bytes).unwrap();
+            let entry = B64.decode(req["entry_b64"].as_str().unwrap()).unwrap();
+            let sig: [u8; 64] = decode_lower_hex_fixed(req["signature"].as_str().unwrap()).unwrap();
+            let gh = entry_hash(&entry, &sig);
+            let cid = req["catalog_id"].as_str().unwrap().to_owned();
+            let ts = format_utc_rfc3339_ms(now_utc_ms().unwrap()).unwrap();
+            let gen_hex = hex_lower(&gh);
+            let rdata = ReceiptData {
+                hub_id: "hub-oauth-test",
+                hub_origin,
+                hub_key_id: "hub-k1",
+                catalog_id: &cid,
+                genesis_hash: &gh,
+                head_seq: 1,
+                head_hash: &gh,
+                issued_at: &ts,
+            };
+            let rmsg = receipt_signing_input(&rdata).unwrap();
+            let rcpt = SignedReceipt {
+                hub_id: "hub-oauth-test".into(),
+                hub_origin: hub_origin.to_owned(),
+                hub_key_id: "hub-k1".into(),
+                catalog_id: cid.clone(),
+                genesis_hash: gen_hex.clone(),
+                head_seq: 1,
+                head_hash: gen_hex.clone(),
+                issued_at: ts,
+                signature: hex_lower(&hub_id_key.sign(&rmsg)),
+            };
+            (
+                201,
+                json!({
+                    "catalog_id": cid,
+                    "genesis_hash": gen_hex,
+                    "head_seq": 1,
+                    "head_hash": gen_hex,
+                    "receipt": rcpt
+                }),
+            )
+        }
+        "/v2/entitlements/refresh" => {
+            let req: Value = serde_json::from_slice(body_bytes).unwrap();
+            let cid = req["catalog_id"].as_str().unwrap();
+            (
+                200,
+                json!({
+                    "ok": true,
+                    "catalog_id": cid,
+                    "sync_paused": false
+                }),
+            )
+        }
+        _ => (
+            404,
+            json!({ "error": { "code": "not_found", "message": "not found" } }),
+        ),
+    }
+}
+
+#[test]
+fn cli_hub_oauth_device_flow_link_and_refresh() {
+    let root = ScratchDir::new("oauth");
+    let (state, id_p, cat_p) = (
+        root.path().join("state"),
+        root.path().join("o.id"),
+        root.path().join("c.sqlite"),
+    );
+    let (cat_s, id_s) = (cat_p.to_str().unwrap(), id_p.to_str().unwrap());
+    must_ok(&state, &["identity", "new", "--plain", id_s], "");
+    cli_ok(&state, cat_s, id_s, &["init"], "");
+
+    let oauth_access_tok = "oauth_access_tok_0123456789abcdef0123";
+    let oauth_refresh_tok = "oauth_refresh_tok_0123456789abcdef012";
+    let (oauth_origin, oauth_stop, oauth_handle) =
+        spawn_mock_oauth_server(oauth_access_tok, oauth_refresh_tok);
+    let (hub_origin, seen_auth, hub_stop, hub_handle) = spawn_mock_bearer_hub_server();
+
+    // 1. Login via RFC 8628 device flow
+    let login_out = run_envs(
+        &state,
+        &[
+            "hub",
+            "auth",
+            "login",
+            &hub_origin,
+            "--issuer",
+            &oauth_origin,
+            "--client-id",
+            "cli-test",
+            "--resource",
+            &hub_origin,
+        ],
+        "",
+    );
+    assert!(
+        login_out.status.success(),
+        "auth login failed: {}",
+        String::from_utf8_lossy(&login_out.stderr)
+    );
+    let login_err = String::from_utf8_lossy(&login_out.stderr);
+    assert!(login_err.contains("CLI-1234"));
+    assert!(login_err.contains("/activate"));
+    let login_stdout = String::from_utf8_lossy(&login_out.stdout);
+    assert!(!login_stdout.contains(oauth_access_tok));
+
+    // 2. Status never discloses tokens
+    let status_out = must_ok(&state, &["hub", "auth", "status", &hub_origin], "");
+    assert!(status_out.contains(&format!("hub_origin: {hub_origin}")));
+    assert!(status_out.contains(&format!("issuer: {oauth_origin}")));
+    assert!(status_out.contains("status: active"));
+    assert!(!status_out.contains(oauth_access_tok));
+    assert!(!status_out.contains(oauth_refresh_tok));
+
+    // 3. `envs hub link --register` attaches Authorization: Bearer
+    cli_ok(
+        &state,
+        cat_s,
+        id_s,
+        &["hub", "link", &hub_origin, "--register"],
+        "",
+    );
+
+    // 4. `envs hub refresh` attaches Authorization: Bearer + signature and prints status
+    let refresh_out = cli_ok(&state, cat_s, id_s, &["hub", "refresh"], "");
+    assert!(refresh_out.contains("catalog_id: "));
+    assert!(refresh_out.contains("sync_paused: false"));
+    assert!(!refresh_out.contains("entitled_until"));
+
+    // 5. Logout removes stored token; refresh without token fails with instructions
+    must_ok(&state, &["hub", "auth", "logout", &hub_origin], "");
+    let unauth_refresh = cli_out(&state, cat_s, id_s, &["hub", "refresh"], "");
+    assert!(!unauth_refresh.status.success());
+    let unauth_err = String::from_utf8_lossy(&unauth_refresh.stderr);
+    assert!(unauth_err.contains("envs hub auth login"));
+    assert!(unauth_err.contains("ENVS_HUB_BEARER_TOKEN"));
+
+    // 6. ENVS_HUB_BEARER_TOKEN override works for `envs hub refresh`
+    let env_tok = "env_bearer_override_0123456789abcdef01";
+    let env_refresh = run_envs_with_env(
+        &state,
+        &["hub", "refresh", "--catalog", cat_s, "--identity", id_s],
+        "",
+        Some(env_tok),
+    );
+    assert!(
+        env_refresh.status.success(),
+        "env override refresh failed: {}",
+        String::from_utf8_lossy(&env_refresh.stderr)
+    );
+
+    let recorded = seen_auth.lock().unwrap().clone();
+    assert!(recorded.iter().any(|(p, auth, sig)| {
+        p == "/v2/catalogs"
+            && auth.as_deref() == Some(&format!("Bearer {oauth_access_tok}"))
+            && *sig
+    }));
+    assert!(recorded.iter().any(|(p, auth, sig)| {
+        p == "/v2/entitlements/refresh"
+            && auth.as_deref() == Some(&format!("Bearer {oauth_access_tok}"))
+            && *sig
+    }));
+    assert!(recorded.iter().any(|(p, auth, sig)| {
+        p == "/v2/entitlements/refresh"
+            && auth.as_deref() == Some(&format!("Bearer {env_tok}"))
+            && *sig
+    }));
+
+    oauth_stop.store(true, Ordering::Relaxed);
+    hub_stop.store(true, Ordering::Relaxed);
+    let _ = oauth_handle.join();
+    let _ = hub_handle.join();
 }
