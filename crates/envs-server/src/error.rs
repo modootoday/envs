@@ -14,10 +14,12 @@ pub enum ServerError {
         code: &'static str,
         message: String,
     },
+    SsrfBlocked(String),
     Unauthorized {
         code: &'static str,
         message: String,
     },
+    InvalidOidcToken(String),
     PaymentRequired {
         message: String,
     },
@@ -44,8 +46,8 @@ impl ServerError {
     #[must_use]
     pub const fn status_code(&self) -> u16 {
         match self {
-            Self::BadRequest { .. } => 400,
-            Self::Unauthorized { .. } => 401,
+            Self::BadRequest { .. } | Self::SsrfBlocked(_) => 400,
+            Self::Unauthorized { .. } | Self::InvalidOidcToken(_) => 401,
             Self::PaymentRequired { .. } => 402,
             Self::Forbidden { .. } => 403,
             Self::NotFound => 404,
@@ -64,6 +66,8 @@ impl ServerError {
             | Self::Forbidden { code, .. }
             | Self::Conflict { code, .. }
             | Self::ServiceUnavailable { code, .. } => code,
+            Self::SsrfBlocked(_) => "ssrf_blocked",
+            Self::InvalidOidcToken(_) => "invalid_oidc_token",
             Self::PaymentRequired { .. } => "sync_paused",
             Self::NotFound => "not_found",
             Self::PayloadTooLarge => "payload_too_large",
@@ -75,7 +79,9 @@ impl ServerError {
     pub fn client_message(&self) -> &str {
         match self {
             Self::BadRequest { message, .. }
+            | Self::SsrfBlocked(message)
             | Self::Unauthorized { message, .. }
+            | Self::InvalidOidcToken(message)
             | Self::PaymentRequired { message }
             | Self::Forbidden { message, .. }
             | Self::Conflict { message, .. }

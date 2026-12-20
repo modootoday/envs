@@ -14,10 +14,15 @@ envs-core = { path = "../envs-core" }
 envs-crypto = { path = "../envs-crypto" }
 envs-store = { path = "../envs-store" }
 httparse = "=1.10.1"
+ring = { version = "=0.17.14", default-features = false, features = ["alloc", "std"] }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "limits"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+rustls-pki-types = "=1.16.0"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"
 subtle = "=2.6.1"
+url = "=2.5.9"
 zeroize = "=1.9.2"
 
 [lints]
