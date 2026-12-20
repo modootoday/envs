@@ -6,7 +6,7 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
-## [1.0.0-rc.1] - 2026-12-19
+## [1.0.0-rc.1] - 2026-12-20
 
 - `envs-lua`: Sandboxed Luau host with instruction/time/memory budgets, `SecretStore`/`SecretRef`
   handle isolation, HTTPS-only `HostContext` HTTP client with private-IP SSRF and DNS rebinding
@@ -22,15 +22,18 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
   reporting on `envs status --exit-code`.
 - Packaging & release readiness: workspace version bumped to `1.0.0-rc.1`, deterministic
   Homebrew formula generator (`packaging/homebrew/generate-formula.mjs`) derived from `SHA256SUMS`,
-  SemVer-validated `npm/pack.mjs`, and end-to-end non-publishing `release.yml` dry-run packaging.
+  SemVer-validated `npm/pack.mjs`, and release automation (`release.yml`) for provenance-attested
+  multi-platform CLI archives, npm tarballs, Homebrew formula, and `ghcr.io/modootoday/envs-server`.
+- `envs-server` & Hub v2: Hub v2 server SQLite/HTTP API, OIDC JWKS and SSRF-hardened webhooks,
+  internal state snapshot/hydrate endpoints, `packaging/docker/Dockerfile.server`, and
+  `envs hub <auth|link|push|pull|status|refresh|schedule|oidc|webhook|audit>` with RFC 8628 OAuth
+  Device Flow (`--token-stdin`, fail-closed `ENVS_HUB_BEARER_TOKEN`) and catalog registration /
+  entitlement lease refresh.
 
 - The 1.0 rewrite starts in this repository under the Apache License 2.0. The 0.x releases on npm
   (`@modootoday/envs` 0.1.0 to 0.6.0) are frozen and keep their original license.
 - Rust workspace with the `envs` binary (`--version`, `--help`) and the crates later phases fill;
   CI runs format, clippy, tests on Linux, macOS and Windows, `cargo deny` and a wasm32 build.
-- Release dry run (`release` workflow, manual): binaries for Linux x64/arm64, macOS arm64/x64
-  and Windows x64 with build provenance, SHA-256 sums, and the npm installer plus per-platform
-  packages packed but not published.
 - Catalog format version 5 specification (`docs/format/catalog-v5.md`): a signed, hash-chained
   operation log with sealed blobs, and the version 4 import rules. Version 4 known-answer
   vectors made by envs 0.6.0 (`vectors/v4`) and their generator (`tools/vectors/v4`).
