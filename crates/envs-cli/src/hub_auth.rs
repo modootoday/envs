@@ -1187,9 +1187,11 @@ mod tests {
     use serde_json::json;
     use zeroize::Zeroizing;
 
+    #[cfg(unix)]
+    use super::session_file_name;
     use super::{
         HubAuthSession, load_session, resolve_hub_bearer_token, run, run_device_flow_login,
-        save_session, session_file_name, validate_bearer_token,
+        save_session, validate_bearer_token,
     };
     use crate::args::{BearerTokenEnv, Env};
     use crate::hub_client::parse_hub_origin;
