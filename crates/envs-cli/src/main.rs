@@ -15,6 +15,7 @@ mod import;
 mod ingest_cmd;
 mod keychain;
 mod login;
+mod mcp_cmd;
 mod push_cmd;
 mod run_cmd;
 mod secret;

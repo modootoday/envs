@@ -5,8 +5,8 @@ use crate::keychain::Keychain;
 use crate::secret::TerminalPrompt;
 use crate::state::StateDir;
 use crate::{
-    access, backup, doctor, hub_cmd, identity, import, ingest_cmd, login, push_cmd, run_cmd,
-    secret_ops,
+    access, backup, doctor, hub_cmd, identity, import, ingest_cmd, login, mcp_cmd, push_cmd,
+    run_cmd, secret_ops,
 };
 
 const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
@@ -33,6 +33,7 @@ envs backup --to <snapshot> [--catalog <path>] [--force]\n       \
 envs restore <snapshot> [--to <catalog> | --catalog <path>] [--force] [--trust]\n       \
 envs run [--set <set>] [common] -- <command> [args...]\n       \
 envs hub <auth|link|push|pull|status|refresh|schedule|oidc|webhook|audit> ...\n       \
+envs mcp plan <list|show|approve|reject> ...\n       \
 envs doctor [--catalog <path>]\n       \
 envs import v4 <catalog.db> --identity <file> --to <new catalog>\n       \
 envs import v4 <catalog.db> --dry-run\n\n\
@@ -109,6 +110,7 @@ pub fn run(
         "restore" => backup::run_restore(args, env, input, out, err),
         "run" => run_cmd::run(args, env, input, out, err),
         "hub" => hub_cmd::run(args, env, input, out, err),
+        "mcp" => mcp_cmd::run(args, env, input, out, err),
         "doctor" => doctor::run(args, env, out, err),
         other => {
             let _ = writeln!(
