@@ -6,6 +6,12 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.2.0] - 2026-12-21
+
+- **Official GitHub Actions OIDC Workload Broker CLI (`envs-cli`)**: Added `envs run --oidc github --catalog <uuid> --policy <uuid> --set <set> [--broker <url>] [--key <name>]... -- <cmd>` (stateless ephemeral X25519 challenge/exchange, Mode 2 HPKE capsule decryption, child-only secret injection stripping OIDC minting credentials and long-lived secret env vars, and exact child exit-code propagation) plus owner control-plane commands `envs broker <opt-in|policy|run|audit>` (`docs/protocol/broker-v1.md`).
+- **HPKE Base Byte Sealing (`envs-crypto`)**: Added arbitrary-length `seal_bytes`, `open_bytes`, and `ephemeral_x25519_keypair` helpers for RFC 9180 Base HPKE (`X25519` + `HKDF-SHA256` + `ChaCha20Poly1305`) with cross-language test-vector parity.
+- **Hub Client Error Parity (`envs-cli`)**: Updated `hub_client` to parse flat `{error, message}` error JSON responses alongside legacy error envelopes.
+
 ## [1.1.0] - 2026-12-21
 
 - **Official Remote MCP Signing CLI (`envs-cli`)**: Added standard `<domain> <noun> <verb>` subcommands `envs mcp plan list | show | approve | reject` supporting `--json`, `--yes`/`-y`, `--dry-run`, bounded `--file <path|->` JSON/JSONL batches for 200+ repository onboarding, Ed25519 Owner challenge serialization parity, and terminal BiDi/control masking.
