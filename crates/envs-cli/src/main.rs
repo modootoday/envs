@@ -4,6 +4,8 @@ use std::process::ExitCode;
 mod access;
 mod args;
 mod backup;
+mod broker_client;
+mod broker_cmd;
 mod catalog;
 mod doctor;
 mod hub_admin;
@@ -37,12 +39,14 @@ fn main() -> ExitCode {
         identity: std::env::var("ENVS_IDENTITY")
             .ok()
             .filter(|s| !s.is_empty()),
-        hub_bearer_token: match std::env::var("ENVS_HUB_BEARER_TOKEN") {
-            Ok(text) if text.is_empty() => args::BearerTokenEnv::Unset,
-            Ok(text) => args::BearerTokenEnv::Text(zeroize::Zeroizing::new(text)),
-            Err(std::env::VarError::NotPresent) => args::BearerTokenEnv::Unset,
-            Err(std::env::VarError::NotUnicode(_)) => args::BearerTokenEnv::NotUnicode,
-        },
+        hub_bearer_token: read_bearer_var("ENVS_HUB_BEARER_TOKEN"),
+        actions_id_token_request_url: std::env::var("ACTIONS_ID_TOKEN_REQUEST_URL")
+            .ok()
+            .filter(|s| !s.is_empty()),
+        actions_id_token_request_token: read_bearer_var("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
+        broker_origin: std::env::var("ENVS_BROKER_ORIGIN")
+            .ok()
+            .filter(|s| !s.is_empty()),
     };
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
@@ -54,4 +58,13 @@ fn main() -> ExitCode {
         &mut out,
         &mut err,
     )
+}
+
+fn read_bearer_var(name: &str) -> args::BearerTokenEnv {
+    match std::env::var(name) {
+        Ok(text) if text.is_empty() => args::BearerTokenEnv::Unset,
+        Ok(text) => args::BearerTokenEnv::Text(zeroize::Zeroizing::new(text)),
+        Err(std::env::VarError::NotPresent) => args::BearerTokenEnv::Unset,
+        Err(std::env::VarError::NotUnicode(_)) => args::BearerTokenEnv::NotUnicode,
+    }
 }

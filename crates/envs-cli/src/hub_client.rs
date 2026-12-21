@@ -62,13 +62,14 @@ impl HttpReply {
         };
         let code = val
             .get("error")
-            .and_then(|e| e.get("code"))
+            .and_then(|e| e.get("code").or(Some(e)))
             .and_then(Value::as_str)
             .unwrap_or("http_error")
             .to_owned();
         let message = val
             .get("error")
             .and_then(|e| e.get("message"))
+            .or_else(|| val.get("message"))
             .and_then(Value::as_str)
             .unwrap_or("request failed")
             .to_owned();
