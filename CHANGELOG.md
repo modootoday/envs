@@ -6,6 +6,11 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.1.0] - 2026-12-21
+
+- **Official Remote MCP Signing CLI (`envs-cli`)**: Added standard `<domain> <noun> <verb>` subcommands `envs mcp plan list | show | approve | reject` supporting `--json`, `--yes`/`-y`, `--dry-run`, bounded `--file <path|->` JSON/JSONL batches for 200+ repository onboarding, Ed25519 Owner challenge serialization parity, and terminal BiDi/control masking.
+- **WASM Crypto & Batching Helpers (`envs-wasm`)**: Added deterministic `plan_hash_hex`, `verify_owner_signature`, `seal_with_aad` / `open_with_aad`, and 500-entry `chunk_entry_ranges` helpers with `wasm32-unknown-unknown` `getrandom` (`wasm_js`) support.
+
 ## [1.0.0] - 2026-12-20
 
 General Availability release of `envs` 1.0 under the Apache License 2.0, completing the clean-room Rust implementation across CLI, Catalog v5, Hub v2, and release packaging:
