@@ -621,6 +621,7 @@ dependencies = [
  "envs-lua",
  "envs-server",
  "envs-store",
+ "envs-wasm",
  "httparse",
  "keyring",
  "keyring-core",
@@ -730,6 +731,9 @@ name = "envs-wasm"
 version = "1.0.0"
 dependencies = [
  "envs-core",
+ "envs-crypto",
+ "getrandom 0.4.3",
+ "zeroize",
 ]
 
 [[package]]
