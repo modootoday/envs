@@ -9,7 +9,72 @@ use crate::{CryptoError, Key32};
 
 type KemX = X25519HkdfSha256;
 const ENC_LEN: usize = 32;
-const WRAPPED_LEN: usize = ENC_LEN + 32 + 16;
+const TAG_LEN: usize = 16;
+const WRAPPED_LEN: usize = ENC_LEN + 32 + TAG_LEN;
+
+/// Seals an arbitrary-length `plaintext` payload for the holder of `recipient_x25519` using RFC 9180
+/// Base HPKE (`X25519HkdfSha256` / `HkdfSha256` / `ChaCha20Poly1305`). Returns `enc(32) || ct`.
+///
+/// # Errors
+/// Returns `CryptoError::Format` when the recipient public key fails section 4 validation or HPKE rejects it.
+pub fn seal_bytes(
+    recipient_x25519: &[u8; 32],
+    info: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let pk = recipient_key(recipient_x25519)?;
+    let (enc, ct) = hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, KemX>(
+        &OpModeS::Base,
+        &pk,
+        info,
+        plaintext,
+        b"",
+    )
+    .map_err(|_| CryptoError::Format("recipient public key"))?;
+    let mut out = Vec::with_capacity(ENC_LEN + ct.len());
+    out.extend_from_slice(&enc.to_bytes());
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+/// Opens an arbitrary-length RFC 9180 Base HPKE capsule (`enc(32) || ct`) with `recipient_secret`.
+///
+/// # Errors
+/// Returns `CryptoError::Auth` for any truncation, key mismatch, `info` mismatch, or AEAD failure.
+pub fn open_bytes(
+    recipient_secret: &Key32,
+    info: &[u8],
+    wrapped: &[u8],
+) -> Result<zeroize::Zeroizing<Vec<u8>>, CryptoError> {
+    if wrapped.len() < ENC_LEN + TAG_LEN {
+        return Err(CryptoError::Auth);
+    }
+    let sk = <KemX as Kem>::PrivateKey::from_bytes(recipient_secret.expose())
+        .map_err(|_| CryptoError::Auth)?;
+    let enc = <KemX as Kem>::EncappedKey::from_bytes(&wrapped[..ENC_LEN])
+        .map_err(|_| CryptoError::Auth)?;
+    let plain = hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, KemX>(
+        &OpModeR::Base,
+        &sk,
+        &enc,
+        info,
+        &wrapped[ENC_LEN..],
+        b"",
+    )
+    .map_err(|_| CryptoError::Auth)?;
+    Ok(zeroize::Zeroizing::new(plain))
+}
+
+/// Generates an ephemeral X25519 secret and canonical public key pair from OS randomness.
+///
+/// # Errors
+/// Returns `CryptoError::Rng` or `CryptoError::Format` if randomness or KEM key derivation fails.
+pub fn ephemeral_x25519_keypair() -> Result<(Key32, [u8; 32]), CryptoError> {
+    let raw: [u8; 32] = crate::random::bytes()?;
+    let secret = Key32::from_bytes(raw);
+    let pubkey = public_of(&secret)?;
+    Ok((secret, pubkey))
+}
 
 /// Wraps a 32-byte key for the holder of `recipient_x25519`. Returns `enc || ct`.
 ///
@@ -133,7 +198,7 @@ pub fn public_of(secret: &Key32) -> Result<[u8; 32], CryptoError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{open, public_of, seal};
+    use super::{ephemeral_x25519_keypair, open, open_bytes, public_of, seal, seal_bytes};
     use crate::{CryptoError, Key32};
 
     #[test]
@@ -180,5 +245,66 @@ mod tests {
             seal(&high_bit, b"info", &dek),
             Err(CryptoError::Format(_))
         ));
+    }
+
+    #[test]
+    fn arbitrary_bytes_capsule_round_trip_and_tamper_checks() {
+        let (sk, pk) = ephemeral_x25519_keypair().unwrap();
+        let payload = br#"{"secrets":{"SYNTHETIC_KEY":"val_1234567890"}}"#;
+        let info = b"broker-v1-capsule-test";
+        let sealed = seal_bytes(&pk, info, payload).unwrap();
+        assert_eq!(sealed.len(), 32 + payload.len() + 16);
+        let opened = open_bytes(&sk, info, &sealed).unwrap();
+        assert_eq!(opened.as_slice(), payload);
+
+        assert_eq!(
+            open_bytes(&sk, b"wrong-info", &sealed).err(),
+            Some(CryptoError::Auth)
+        );
+        let (other_sk, _) = ephemeral_x25519_keypair().unwrap();
+        assert_eq!(
+            open_bytes(&other_sk, info, &sealed).err(),
+            Some(CryptoError::Auth)
+        );
+        let mut tampered = sealed.clone();
+        tampered[40] ^= 0x01;
+        assert_eq!(
+            open_bytes(&sk, info, &tampered).err(),
+            Some(CryptoError::Auth)
+        );
+        assert_eq!(
+            open_bytes(&sk, info, &sealed[..47]).err(),
+            Some(CryptoError::Auth)
+        );
+    }
+
+    #[cfg(feature = "test-vectors")]
+    #[test]
+    fn fixed_ephemeral_capsule_matches_ts_interop() {
+        use hpke::Serializable as _;
+
+        let secret_key = Key32::from_bytes([0x11; 32]);
+        let pub_key = public_of(&secret_key).unwrap();
+        let ikm_e = [0x22; 32];
+        let info = b"envs:v5:broker-interop";
+        let pt = b"hello-oidc-broker";
+        let pk = super::recipient_key(&pub_key).unwrap();
+        let mut rng = super::OneShot(Some(ikm_e));
+        let (enc, ct) = hpke::single_shot_seal_with_rng::<
+            hpke::aead::ChaCha20Poly1305,
+            hpke::kdf::HkdfSha256,
+            super::KemX,
+        >(&hpke::OpModeS::Base, &pk, info, pt, b"", &mut rng)
+        .unwrap();
+        let mut wrapped = enc.to_bytes().to_vec();
+        wrapped.extend_from_slice(&ct);
+        assert_eq!(
+            crate::hex::lower(&wrapped),
+            "e3b9708aaa21a7f1e62a95ee28d1e5d60b0fceed6c68599013a54b318e9e0b156c8b832c6e89cb0da9308b430830de7cacce257d0ed9ceff40dcf3a5d625ce74f0"
+        );
+        assert_eq!(
+            open_bytes(&secret_key, info, &wrapped).unwrap().as_slice(),
+            pt
+        );
     }
 }

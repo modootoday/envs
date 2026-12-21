@@ -5,8 +5,8 @@ use crate::keychain::Keychain;
 use crate::secret::TerminalPrompt;
 use crate::state::StateDir;
 use crate::{
-    access, backup, doctor, hub_cmd, identity, import, ingest_cmd, login, mcp_cmd, push_cmd,
-    run_cmd, secret_ops,
+    access, backup, broker_cmd, doctor, hub_cmd, identity, import, ingest_cmd, login, mcp_cmd,
+    push_cmd, run_cmd, secret_ops,
 };
 
 const HELP: &str = "envs: one encrypted catalog for every env file\n\n\
@@ -31,7 +31,8 @@ envs revoke --fingerprint <fp> [--set <set>] [--destroy-unreadable] [common]\n  
 envs rotate (--set <set> [--revoke <fp>]... | --root) [--destroy-unreadable] [common]\n       \
 envs backup --to <snapshot> [--catalog <path>] [--force]\n       \
 envs restore <snapshot> [--to <catalog> | --catalog <path>] [--force] [--trust]\n       \
-envs run [--set <set>] [common] -- <command> [args...]\n       \
+envs run [--set <set>] [--oidc github --catalog <uuid> --policy <uuid> [--broker <url>] [--key <name>]...] [common] -- <command> [args...]\n       \
+envs broker <opt-in|policy|run|audit> ...\n       \
 envs hub <auth|link|push|pull|status|refresh|schedule|oidc|webhook|audit> ...\n       \
 envs mcp plan <list|show|approve|reject> ...\n       \
 envs doctor [--catalog <path>]\n       \
@@ -76,6 +77,12 @@ pub struct Env {
     pub identity: Option<String>,
     /// `ENVS_HUB_BEARER_TOKEN` bearer token override for Hub v2 authentication.
     pub hub_bearer_token: BearerTokenEnv,
+    /// `ACTIONS_ID_TOKEN_REQUEST_URL` endpoint inside GitHub Actions for OIDC JWT minting.
+    pub actions_id_token_request_url: Option<String>,
+    /// `ACTIONS_ID_TOKEN_REQUEST_TOKEN` bearer token inside GitHub Actions for OIDC JWT minting.
+    pub actions_id_token_request_token: BearerTokenEnv,
+    /// `ENVS_BROKER_ORIGIN` default workload broker base URL override.
+    pub broker_origin: Option<String>,
 }
 
 pub fn run(
@@ -109,6 +116,7 @@ pub fn run(
         "backup" => backup::run_backup(args, env, out, err),
         "restore" => backup::run_restore(args, env, input, out, err),
         "run" => run_cmd::run(args, env, input, out, err),
+        "broker" => broker_cmd::run(args, env, input, out, err),
         "hub" => hub_cmd::run(args, env, input, out, err),
         "mcp" => mcp_cmd::run(args, env, input, out, err),
         "doctor" => doctor::run(args, env, out, err),
