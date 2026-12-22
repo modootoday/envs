@@ -358,7 +358,7 @@ fn parse_adopt_spec(raw: &str) -> Result<AdoptSpec, String> {
     })
 }
 
-fn parse_adopt_args(mut args: impl Iterator<Item = String>) -> Result<AdoptOpts, String> {
+fn parse_adopt_args(mut args: impl Iterator<Item = String>) -> Result<Option<AdoptOpts>, String> {
     let mut common = CommonOpts::default();
     let mut file: Option<String> = None;
     let mut single_policy_id: Option<String> = None;
@@ -371,6 +371,9 @@ fn parse_adopt_args(mut args: impl Iterator<Item = String>) -> Result<AdoptOpts,
     let mut json_mode = false;
 
     while let Some(arg) = args.next() {
+        if matches!(arg.as_str(), "-h" | "--help" | "help") {
+            return Ok(None);
+        }
         if consume_common_flag(&arg, &mut args, &mut common)? {
             continue;
         }
@@ -436,7 +439,7 @@ fn parse_adopt_args(mut args: impl Iterator<Item = String>) -> Result<AdoptOpts,
         }
     }
 
-    Ok(AdoptOpts {
+    Ok(Some(AdoptOpts {
         common,
         file,
         specs,
@@ -444,7 +447,7 @@ fn parse_adopt_args(mut args: impl Iterator<Item = String>) -> Result<AdoptOpts,
         broker,
         hub_origin,
         json_mode,
-    })
+    }))
 }
 
 fn match_adopt_targets<'a>(
@@ -558,7 +561,11 @@ pub fn run_policy_adopt(
     err: &mut impl Write,
 ) -> ExitCode {
     let parsed = match parse_adopt_args(args) {
-        Ok(p) => p,
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            let _ = write!(out, "{POLICY_PLAN_USAGE}");
+            return ExitCode::SUCCESS;
+        }
         Err(msg) => {
             let _ = writeln!(err, "envs: {msg}\n{POLICY_PLAN_USAGE}");
             return ExitCode::from(2);
@@ -849,6 +856,7 @@ pub fn run_policy_adopt(
                 match serde_json::from_slice::<RemotePolicyView>(&reply.body) {
                     Ok(adopted_view)
                         if adopted_view.policy_id == policy_id
+                            && adopted_view.policy_version == target.expected_policy_version
                             && adopted_view.binding_id.as_deref()
                                 == Some(target.binding_id.as_str())
                             && adopted_view.policy_key.as_deref()
@@ -1126,6 +1134,32 @@ pub fn run_policy_apply(
         return ExitCode::FAILURE;
     }
 
+    if let Some((state_dir, _, ref verified)) = verified_approval {
+        let Ok(consume_now_ms) = envs_server::error::now_utc_ms() else {
+            let _ = writeln!(err, "envs: failed reading UTC clock");
+            return ExitCode::FAILURE;
+        };
+        if let Err((code, msg)) = crate::broker_approval::consume_verified_approval(
+            state_dir,
+            &ctx.catalog_id,
+            verified,
+            consume_now_ms,
+        ) {
+            let _ = writeln!(
+                out,
+                "{}",
+                json!({
+                    "schema_version": APPLY_SCHEMA,
+                    "catalog_id": ctx.catalog_id,
+                    "result": "conflict",
+                    "error_code": code,
+                    "message": msg,
+                })
+            );
+            return ExitCode::FAILURE;
+        }
+    }
+
     let mut journal = match load_journal(&ctx.journal_path) {
         Ok(j) => j,
         Err(msg) => {
@@ -1171,19 +1205,6 @@ pub fn run_policy_apply(
         && final_report.summary.unsynced_policies == 0
         && final_report.summary.orphan_readers == 0
         && !halted;
-
-    if ok
-        && let Some((state_dir, _, ref verified)) = verified_approval
-        && let Ok(now_ms) = envs_server::error::now_utc_ms()
-        && let Err(msg) = crate::broker_approval::record_consumed_approval(
-            state_dir,
-            &ctx.catalog_id,
-            verified,
-            now_ms,
-        )
-    {
-        let _ = writeln!(err, "envs: warning recording consumed approval: {msg}");
-    }
 
     if emit_report(&final_report, parsed.json_mode, out, err).is_err() {
         return ExitCode::FAILURE;
@@ -2202,8 +2223,8 @@ fn diff_policy_permission_fields(
     if rem_keys != target.allowed_keys {
         changed.push("allowed_keys".to_owned());
     }
-    if let (Some(exp_sid), Some(rem_sid)) = (expected_set_id, rem.set_id.as_deref())
-        && rem_sid != exp_sid
+    if let Some(exp_sid) = expected_set_id
+        && rem.set_id.as_deref() != Some(exp_sid)
     {
         changed.push("set_id".to_owned());
     }

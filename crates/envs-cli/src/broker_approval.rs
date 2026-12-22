@@ -532,6 +532,17 @@ pub fn verify_approval_bundle(
         ));
     }
 
+    let self_digest = sha256(&ctx(
+        "broker-v1.2-manifest",
+        &[bundle.request.canonical_manifest_json.as_bytes()],
+    ));
+    if format!("sha256:{}", hex_lower(&self_digest)) != bundle.request.manifest_hash {
+        return Err((
+            "approval_manifest_mismatch".to_owned(),
+            "approval request canonical_manifest_json does not match manifest_hash".to_owned(),
+        ));
+    }
+
     if let Some(m) = manifest {
         let (_, manifest_hash) = compute_manifest_hash(&m.catalog_id, &m.policies)
             .map_err(|m| ("approval_invalid".to_owned(), m))?;
@@ -565,15 +576,69 @@ pub fn verify_approval_bundle(
     })
 }
 
-pub fn record_consumed_approval(
+fn open_approval_journal_lock(state_dir: &Path, catalog_id: &str) -> Result<File, String> {
+    let dir = state_dir.join("broker-approvals");
+    if fs::symlink_metadata(&dir).is_err() {
+        let mut db = DirBuilder::new();
+        db.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            db.mode(0o700);
+        }
+        db.create(&dir)
+            .map_err(|e| format!("cannot create approval lock dir: {e}"))?;
+    }
+    let dir_meta =
+        fs::symlink_metadata(&dir).map_err(|e| format!("cannot stat approval lock dir: {e}"))?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() || open_to_others(&dir_meta) {
+        return Err("approval lock dir must be private directory".to_owned());
+    }
+    let lock_path = dir.join(format!("{catalog_id}.lock"));
+    if let Ok(meta) = fs::symlink_metadata(&lock_path)
+        && (meta.file_type().is_symlink() || !meta.is_file() || open_to_others(&meta))
+    {
+        return Err("approval lock file must be private regular file".to_owned());
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let lock_file = opts
+        .open(&lock_path)
+        .map_err(|e| format!("cannot open approval lock: {e}"))?;
+    lock_file
+        .lock()
+        .map_err(|e| format!("cannot lock approval journal: {e}"))?;
+    Ok(lock_file)
+}
+
+pub fn consume_verified_approval(
     state_dir: &Path,
     catalog_id: &str,
     verified: &VerifiedApproval,
     now_ms: i64,
-) -> Result<(), String> {
+) -> Result<(), (String, String)> {
+    let _lock = open_approval_journal_lock(state_dir, catalog_id)
+        .map_err(|m| ("approval_journal_error".to_owned(), m))?;
     let jpath = approval_journal_path(state_dir, catalog_id);
-    let mut journal = load_replay_journal(&jpath)?;
-    let consumed_at = format_utc_rfc3339_ms(now_ms).map_err(|e| e.to_string())?;
+    let mut journal =
+        load_replay_journal(&jpath).map_err(|m| ("approval_journal_error".to_owned(), m))?;
+    if journal
+        .consumed_requests
+        .contains_key(&verified.approval_request_id)
+        || journal.consumed_nonces.contains(&verified.nonce)
+    {
+        return Err((
+            "approval_replayed".to_owned(),
+            "approval bundle request_id or nonce has already been consumed".to_owned(),
+        ));
+    }
+    let consumed_at = format_utc_rfc3339_ms(now_ms)
+        .map_err(|e| ("approval_journal_error".to_owned(), e.to_string()))?;
     journal.consumed_nonces.insert(verified.nonce.clone());
     journal.consumed_requests.insert(
         verified.approval_request_id.clone(),
@@ -584,7 +649,7 @@ pub fn record_consumed_approval(
             consumed_at,
         },
     );
-    write_private_json_file(&jpath, &journal)
+    write_private_json_file(&jpath, &journal).map_err(|m| ("approval_journal_error".to_owned(), m))
 }
 
 pub fn run_approval(
@@ -1090,12 +1155,12 @@ pub fn run_rotation_status(
         return ExitCode::FAILURE;
     };
 
-    let mut set_versions_cache: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+    let mut set_versions_cache: BTreeMap<String, Option<BTreeMap<String, u64>>> = BTreeMap::new();
     let state = session.state();
     for set in state.sets.values() {
         let set_uuid = format_uuid(&set.id);
-        let mut versions = BTreeMap::new();
-        if keys.dek(&set.id, set.epoch()).is_ok() {
+        let versions_opt = if keys.dek(&set.id, set.epoch()).is_ok() {
+            let mut versions = BTreeMap::new();
             for secret in state.secrets.values() {
                 if secret.set_id != set.id || !secret.is_live() {
                     continue;
@@ -1123,8 +1188,11 @@ pub fn run_rotation_status(
                     versions.insert(payload.name, ver_num);
                 }
             }
-        }
-        set_versions_cache.insert(set_uuid, versions);
+            Some(versions)
+        } else {
+            None
+        };
+        set_versions_cache.insert(set_uuid, versions_opt);
     }
 
     let mut summary = RotationSummaryReport {
@@ -1143,15 +1211,18 @@ pub fn run_rotation_status(
             continue;
         }
         summary.policies_checked += 1;
-        let current_map = set_versions_cache.get(&pol.set_id);
+        let current_opt = set_versions_cache.get(&pol.set_id).and_then(|v| v.as_ref());
         let mut key_reports = Vec::with_capacity(pol.allowed_keys.len());
         for key_name in &pol.allowed_keys {
-            let current_ver = current_map.and_then(|m| m.get(key_name).copied());
+            let current_ver = current_opt.and_then(|m| m.get(key_name).copied());
             let issued_ver = pol
                 .last_secret_versions
                 .as_ref()
                 .and_then(|m| m.get(key_name).copied());
-            let status = if current_map.is_none() || current_ver.is_none() {
+            let status = if current_opt.is_none() {
+                summary.unknown_keys += 1;
+                "unknown_current_version"
+            } else if current_ver.is_none() {
                 summary.missing_keys += 1;
                 "missing_in_set"
             } else if pol.last_allow_at.is_none() || issued_ver.is_none() {
@@ -1747,8 +1818,11 @@ mod tests {
             nonce: orig_bundle.nonce.clone(),
             plan_hash: orig_bundle.request.plan_hash.clone(),
         };
-        record_consumed_approval(&state_dir, &catalog_id, &verified, now_utc_ms().unwrap())
+        consume_verified_approval(&state_dir, &catalog_id, &verified, now_utc_ms().unwrap())
             .unwrap();
+        let dup_consume =
+            consume_verified_approval(&state_dir, &catalog_id, &verified, now_utc_ms().unwrap());
+        assert_eq!(dup_consume.unwrap_err().0, "approval_replayed");
         let (code, replay_out, _) = run_cli(
             &env,
             &["broker", "approval", "verify", "--in", &bun_str, "--json"],
