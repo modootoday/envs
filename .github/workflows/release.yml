@@ -293,7 +293,16 @@ jobs:
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
           image="ghcr.io/modootoday/envs-server:v$VERSION"
-          docker push "$image"
+          pushed=0
+          for attempt in 1 2 3 4; do
+            if docker push "$image"; then
+              pushed=1
+              break
+            fi
+            echo "docker push attempt $attempt failed; retrying in $((attempt * 5))s..." >&2
+            sleep $((attempt * 5))
+          done
+          test "$pushed" -eq 1
           digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$image" | cut -d@ -f2)"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
