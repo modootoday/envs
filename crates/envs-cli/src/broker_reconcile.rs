@@ -34,13 +34,15 @@ use crate::hub_cmd::{HubSyncCheck, check_hub_sync, sync_catalog_to_hub};
 const MANIFEST_SCHEMA: &str = "envs.broker.policy-manifest.v1";
 const PLAN_SCHEMA: &str = "envs.broker.plan.v1";
 const APPLY_SCHEMA: &str = "envs.broker.apply.v1";
+const ADOPT_SCHEMA: &str = "envs.broker.adopt.v1";
 const DOCTOR_SCHEMA: &str = "envs.broker.doctor.v1";
 const MAX_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
 const MAX_JOURNAL_BYTES: usize = 2 * 1024 * 1024;
 
 pub const POLICY_PLAN_USAGE: &str = "\
-Usage: envs broker policy plan --file <manifest> [--broker <url>] [--hub-origin <url>] [--json] [common]
-       envs broker policy apply --file <manifest> [--plan-hash <sha256:...>] [--broker <url>] [--hub-origin <url>] [--json] [common]
+Usage: envs broker policy plan --file <manifest> [--out-approval-request <path>] [--ttl-seconds <n>] [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker policy apply --file <manifest> [--plan-hash <sha256:...>] [--approval-bundle <path>] [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker policy adopt --file <manifest> (--policy-id <uuid> --binding-id <id> [--set <set>] | --adopt <binding_id>[:<set>]=<policy_uuid>...) [--dry-run] [--broker <url>] [--hub-origin <url>] [--json] [common]
        envs broker doctor [--file <manifest>] [--fix-orphans] [--broker <url>] [--hub-origin <url>] [--json] [common]\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,7 +103,7 @@ pub struct ValidatedManifest {
     pub policies: Vec<ValidatedPolicy>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportSummary {
     pub total: usize,
     pub add: usize,
@@ -115,7 +117,7 @@ pub struct ReportSummary {
     pub unsynced_policies: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportItem {
     pub policy_key: String,
     pub policy_id: Option<String>,
@@ -165,6 +167,8 @@ struct RemotePolicyView {
     #[serde(default)]
     policy_key: Option<String>,
     policy_version: u64,
+    #[serde(default)]
+    set_id: Option<String>,
     set_name: String,
     reader_fingerprint: String,
     repository_owner_id: String,
@@ -270,6 +274,646 @@ struct BrokerSnapshot {
     prepared_by_id: BTreeMap<String, RemotePreparedReaderView>,
 }
 
+#[derive(Debug, Clone)]
+struct AdoptSpec {
+    binding_id: String,
+    set_name: Option<String>,
+    policy_id: String,
+}
+
+struct AdoptOpts {
+    common: CommonOpts,
+    file: Option<String>,
+    specs: Vec<AdoptSpec>,
+    dry_run: bool,
+    broker: Option<String>,
+    hub_origin: Option<String>,
+    json_mode: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AdoptSummary {
+    total: usize,
+    planned: usize,
+    adopted: usize,
+    conflict: usize,
+    failed: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AdoptReportItem {
+    binding_id: String,
+    policy_key: String,
+    policy_id: String,
+    expected_policy_version: u64,
+    actual_policy_version: Option<u64>,
+    changed_fields: Vec<String>,
+    broker_state: String,
+    local_reader_state: String,
+    hub_grant_state: String,
+    reader_fingerprint: Option<String>,
+    result: String,
+    error_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AdoptReport {
+    schema_version: &'static str,
+    catalog_id: String,
+    catalog_head_seq: u64,
+    dry_run: bool,
+    summary: AdoptSummary,
+    items: Vec<AdoptReportItem>,
+}
+
+fn validate_adopt_policy_id(raw: &str, flag: &str) -> Result<String, String> {
+    if raw != raw.to_ascii_lowercase() {
+        return Err(format!("{flag} policy UUIDv7 must be lowercase"));
+    }
+    parse_uuidv7_strict(raw).map_err(|e| format!("{flag} invalid policy UUIDv7: {e}"))?;
+    Ok(raw.to_owned())
+}
+
+fn parse_adopt_spec(raw: &str) -> Result<AdoptSpec, String> {
+    let Some((lhs, pid_raw)) = raw.split_once('=') else {
+        return Err("--adopt expects `<binding_id>[:<set_name>]=<policy_uuid>`".to_owned());
+    };
+    let policy_id = validate_adopt_policy_id(pid_raw.trim(), "--adopt")?;
+    let (binding_id, set_name) = if let Some((bid, sname)) = lhs.split_once(':') {
+        if sname.is_empty() || sname.contains(':') || !valid_set_name(sname) {
+            return Err(format!(
+                "--adopt invalid set_name `{}`",
+                sname.escape_debug()
+            ));
+        }
+        (bid.to_owned(), Some(sname.to_owned()))
+    } else {
+        (lhs.to_owned(), None)
+    };
+    validate_binding_id(&binding_id).map_err(|m| format!("--adopt binding_id: {m}"))?;
+    Ok(AdoptSpec {
+        binding_id,
+        set_name,
+        policy_id,
+    })
+}
+
+fn parse_adopt_args(mut args: impl Iterator<Item = String>) -> Result<Option<AdoptOpts>, String> {
+    let mut common = CommonOpts::default();
+    let mut file: Option<String> = None;
+    let mut single_policy_id: Option<String> = None;
+    let mut single_binding_id: Option<String> = None;
+    let mut single_set_name: Option<String> = None;
+    let mut batch_specs: Vec<AdoptSpec> = Vec::new();
+    let mut dry_run = false;
+    let mut broker: Option<String> = None;
+    let mut hub_origin: Option<String> = None;
+    let mut json_mode = false;
+
+    while let Some(arg) = args.next() {
+        if matches!(arg.as_str(), "-h" | "--help" | "help") {
+            return Ok(None);
+        }
+        if consume_common_flag(&arg, &mut args, &mut common)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--file" => file = Some(next_flag_val(&mut args, "--file")?),
+            "--policy-id" => {
+                let raw = next_flag_val(&mut args, "--policy-id")?;
+                single_policy_id = Some(validate_adopt_policy_id(&raw, "--policy-id")?);
+            }
+            "--binding-id" => {
+                let raw = next_flag_val(&mut args, "--binding-id")?;
+                validate_binding_id(&raw).map_err(|m| format!("--binding-id: {m}"))?;
+                single_binding_id = Some(raw);
+            }
+            "--set" => {
+                let raw = next_flag_val(&mut args, "--set")?;
+                if raw.is_empty() || raw.contains(':') || !valid_set_name(&raw) {
+                    return Err(format!("--set invalid set_name `{}`", raw.escape_debug()));
+                }
+                single_set_name = Some(raw);
+            }
+            "--adopt" => {
+                let raw = next_flag_val(&mut args, "--adopt")?;
+                batch_specs.push(parse_adopt_spec(&raw)?);
+            }
+            "--dry-run" => dry_run = true,
+            "--broker" => broker = Some(next_flag_val(&mut args, "--broker")?),
+            "--hub-origin" => hub_origin = Some(next_flag_val(&mut args, "--hub-origin")?),
+            "--json" => json_mode = true,
+            other => return Err(format!("unknown option {}", other.escape_debug())),
+        }
+    }
+
+    if file.is_none() {
+        return Err("missing required --file <manifest>".to_owned());
+    }
+    let has_single =
+        single_policy_id.is_some() || single_binding_id.is_some() || single_set_name.is_some();
+    if has_single && !batch_specs.is_empty() {
+        return Err(
+            "cannot combine `--adopt` with `--policy-id` / `--binding-id` / `--set`".to_owned(),
+        );
+    }
+    let specs = if batch_specs.is_empty() {
+        let pid = single_policy_id.ok_or("missing `--policy-id <uuid>` (or `--adopt ...`)")?;
+        let bid = single_binding_id.ok_or("missing `--binding-id <id>` (or `--adopt ...`)")?;
+        vec![AdoptSpec {
+            binding_id: bid,
+            set_name: single_set_name,
+            policy_id: pid,
+        }]
+    } else {
+        batch_specs
+    };
+
+    let mut seen_pids = BTreeSet::new();
+    for spec in &specs {
+        if !seen_pids.insert(spec.policy_id.clone()) {
+            return Err(format!(
+                "duplicate policy_id `{}` in adopt arguments",
+                spec.policy_id
+            ));
+        }
+    }
+
+    Ok(Some(AdoptOpts {
+        common,
+        file,
+        specs,
+        dry_run,
+        broker,
+        hub_origin,
+        json_mode,
+    }))
+}
+
+fn match_adopt_targets<'a>(
+    manifest: &'a ValidatedManifest,
+    specs: &'a [AdoptSpec],
+) -> Result<Vec<(&'a ValidatedPolicy, &'a str)>, String> {
+    let mut out = Vec::with_capacity(specs.len());
+    let mut seen_keys = BTreeSet::new();
+    for spec in specs {
+        let matched: Vec<&ValidatedPolicy> = manifest
+            .policies
+            .iter()
+            .filter(|p| {
+                p.binding_id == spec.binding_id
+                    && spec.set_name.as_deref().is_none_or(|s| p.set_name == s)
+            })
+            .collect();
+        let target = match matched.as_slice() {
+            [] => {
+                return Err(format!(
+                    "manifest contains no policy matching binding_id `{}`{}",
+                    spec.binding_id,
+                    spec.set_name
+                        .as_deref()
+                        .map(|s| format!(" and set_name `{s}`"))
+                        .unwrap_or_default()
+                ));
+            }
+            [one] => *one,
+            many => {
+                return Err(format!(
+                    "binding_id `{}` matched {} manifest entries; disambiguate with `--set <set>` or `--adopt {}:<set>=<policy_uuid>`",
+                    spec.binding_id,
+                    many.len(),
+                    spec.binding_id
+                ));
+            }
+        };
+        if !seen_keys.insert(target.policy_key.clone()) {
+            return Err(format!(
+                "multiple adopt targets resolve to the same manifest policy_key `{}`",
+                target.policy_key
+            ));
+        }
+        out.push((target, spec.policy_id.as_str()));
+    }
+    Ok(out)
+}
+
+fn compute_adopt_request_hash(
+    catalog_id: &str,
+    policy_id: &str,
+    set_id: &str,
+    target: &ValidatedPolicy,
+) -> String {
+    let raw = serde_json::to_vec(&json!({
+        "action": "adopt",
+        "catalog_id": catalog_id,
+        "policy_id": policy_id,
+        "policy_key": target.policy_key,
+        "binding_id": target.binding_id,
+        "expected_policy_version": target.expected_policy_version,
+        "set_id": set_id,
+        "set_name": target.set_name,
+        "owner_id": target.owner_id,
+        "repo_id": target.repo_id,
+        "workflow_ref": target.workflow_ref,
+        "job_workflow_ref": target.job_workflow_ref,
+        "git_ref": target.git_ref,
+        "environment": target.environment,
+        "event_name": target.event_name,
+        "runner_environment": target.runner_environment,
+        "allowed_keys": target.allowed_keys,
+    }))
+    .unwrap_or_default();
+    let digest = sha256(&ctx("broker-v1.2-adopt", &[&raw]));
+    format!("sha256:{}", hex_lower(&digest))
+}
+
+fn emit_adopt_report(
+    report: &AdoptReport,
+    json_mode: bool,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<(), ()> {
+    let encoded = if json_mode {
+        serde_json::to_string(report)
+    } else {
+        serde_json::to_string_pretty(report)
+    };
+    match encoded {
+        Ok(text) => {
+            if writeln!(out, "{text}").is_err() {
+                return Err(());
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let _ = writeln!(err, "envs: failed encoding broker adopt JSON report: {e}");
+            Err(())
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn run_policy_adopt(
+    args: impl Iterator<Item = String>,
+    env: &Env,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> ExitCode {
+    let parsed = match parse_adopt_args(args) {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            let _ = write!(out, "{POLICY_PLAN_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Err(msg) => {
+            let _ = writeln!(err, "envs: {msg}\n{POLICY_PLAN_USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let manifest = match read_and_validate_manifest(parsed.file.as_deref()) {
+        Ok(m) => m,
+        Err(msg) => {
+            let _ = writeln!(err, "envs: {msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let matched = match match_adopt_targets(&manifest, &parsed.specs) {
+        Ok(m) => m,
+        Err(msg) => {
+            let _ = writeln!(err, "envs: {msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let Ok(ctx) = open_reconcile_ctx(
+        &parsed.common,
+        parsed.broker.as_deref(),
+        parsed.hub_origin,
+        &manifest.catalog_id,
+        env,
+        input,
+        err,
+    ) else {
+        return ExitCode::FAILURE;
+    };
+
+    let snap = match fetch_broker_snapshot(&ctx) {
+        Ok(s) => s,
+        Err(msg) => {
+            let _ = writeln!(err, "envs: {msg}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let hub_check = check_hub_sync(
+        &ctx.session,
+        &ctx.trust,
+        ctx.identity.identity(),
+        ctx.hub_origin.as_deref(),
+    );
+
+    let mut items = Vec::with_capacity(matched.len());
+    let mut set_ids_for_exec: Vec<Option<String>> = Vec::with_capacity(matched.len());
+
+    for &(target, policy_id) in &matched {
+        let local_set_id = ctx
+            .session
+            .state()
+            .set_by_name(&target.set_name)
+            .map(|s| format_uuid(&s.id));
+        if target.state != DesiredState::Present {
+            set_ids_for_exec.push(None);
+            items.push(AdoptReportItem {
+                binding_id: target.binding_id.clone(),
+                policy_key: target.policy_key.clone(),
+                policy_id: policy_id.to_owned(),
+                expected_policy_version: target.expected_policy_version,
+                actual_policy_version: snap.policies_by_id.get(policy_id).map(|r| r.policy_version),
+                changed_fields: Vec::new(),
+                broker_state: if snap.policies_by_id.contains_key(policy_id) {
+                    "active"
+                } else {
+                    "absent"
+                }
+                .to_owned(),
+                local_reader_state: "absent".to_owned(),
+                hub_grant_state: "absent".to_owned(),
+                reader_fingerprint: None,
+                result: "conflict".to_owned(),
+                error_code: Some("invalid_adopt_state".to_owned()),
+            });
+            continue;
+        }
+        let Some(ref set_uuid) = local_set_id else {
+            set_ids_for_exec.push(None);
+            items.push(AdoptReportItem {
+                binding_id: target.binding_id.clone(),
+                policy_key: target.policy_key.clone(),
+                policy_id: policy_id.to_owned(),
+                expected_policy_version: target.expected_policy_version,
+                actual_policy_version: snap.policies_by_id.get(policy_id).map(|r| r.policy_version),
+                changed_fields: vec!["set_name".to_owned()],
+                broker_state: if snap.policies_by_id.contains_key(policy_id) {
+                    "active"
+                } else {
+                    "absent"
+                }
+                .to_owned(),
+                local_reader_state: "absent".to_owned(),
+                hub_grant_state: "absent".to_owned(),
+                reader_fingerprint: None,
+                result: "conflict".to_owned(),
+                error_code: Some("unknown_set".to_owned()),
+            });
+            continue;
+        };
+
+        let Some(rem) = snap.policies_by_id.get(policy_id) else {
+            let tomb = snap.tombstones.contains(policy_id);
+            set_ids_for_exec.push(None);
+            items.push(AdoptReportItem {
+                binding_id: target.binding_id.clone(),
+                policy_key: target.policy_key.clone(),
+                policy_id: policy_id.to_owned(),
+                expected_policy_version: target.expected_policy_version,
+                actual_policy_version: None,
+                changed_fields: Vec::new(),
+                broker_state: if tomb { "tombstoned" } else { "absent" }.to_owned(),
+                local_reader_state: "absent".to_owned(),
+                hub_grant_state: "absent".to_owned(),
+                reader_fingerprint: None,
+                result: "conflict".to_owned(),
+                error_code: Some(
+                    if tomb {
+                        "policy_tombstoned"
+                    } else {
+                        "policy_not_found"
+                    }
+                    .to_owned(),
+                ),
+            });
+            continue;
+        };
+
+        let (local_state, hub_state) = hub_grant_state_for_reader(
+            &ctx.session,
+            &hub_check,
+            Some(&rem.reader_fingerprint),
+            &target.set_name,
+        );
+
+        let error_code = if rem.binding_id.is_some() || rem.policy_key.is_some() {
+            Some("policy_already_adopted".to_owned())
+        } else if snap.policies_by_key.contains_key(&target.policy_key) {
+            Some("policy_key_conflict".to_owned())
+        } else if target.expected_policy_version < 1
+            || rem.policy_version != target.expected_policy_version
+        {
+            Some("version_conflict".to_owned())
+        } else {
+            None
+        };
+        if let Some(code) = error_code {
+            set_ids_for_exec.push(None);
+            items.push(AdoptReportItem {
+                binding_id: target.binding_id.clone(),
+                policy_key: target.policy_key.clone(),
+                policy_id: policy_id.to_owned(),
+                expected_policy_version: target.expected_policy_version,
+                actual_policy_version: Some(rem.policy_version),
+                changed_fields: Vec::new(),
+                broker_state: "active".to_owned(),
+                local_reader_state: local_state,
+                hub_grant_state: hub_state,
+                reader_fingerprint: Some(rem.reader_fingerprint.clone()),
+                result: "conflict".to_owned(),
+                error_code: Some(code),
+            });
+            continue;
+        }
+
+        let mismatched = diff_policy_permission_fields(target, Some(set_uuid.as_str()), rem, false);
+        if !mismatched.is_empty() {
+            set_ids_for_exec.push(None);
+            items.push(AdoptReportItem {
+                binding_id: target.binding_id.clone(),
+                policy_key: target.policy_key.clone(),
+                policy_id: policy_id.to_owned(),
+                expected_policy_version: target.expected_policy_version,
+                actual_policy_version: Some(rem.policy_version),
+                changed_fields: mismatched,
+                broker_state: "active".to_owned(),
+                local_reader_state: local_state,
+                hub_grant_state: hub_state,
+                reader_fingerprint: Some(rem.reader_fingerprint.clone()),
+                result: "conflict".to_owned(),
+                error_code: Some("policy_mismatch".to_owned()),
+            });
+            continue;
+        }
+
+        if local_state != "granted" {
+            set_ids_for_exec.push(None);
+            items.push(AdoptReportItem {
+                binding_id: target.binding_id.clone(),
+                policy_key: target.policy_key.clone(),
+                policy_id: policy_id.to_owned(),
+                expected_policy_version: target.expected_policy_version,
+                actual_policy_version: Some(rem.policy_version),
+                changed_fields: Vec::new(),
+                broker_state: "active".to_owned(),
+                local_reader_state: local_state,
+                hub_grant_state: hub_state,
+                reader_fingerprint: Some(rem.reader_fingerprint.clone()),
+                result: "conflict".to_owned(),
+                error_code: Some("reader_not_granted".to_owned()),
+            });
+            continue;
+        }
+
+        set_ids_for_exec.push(Some(set_uuid.clone()));
+        items.push(AdoptReportItem {
+            binding_id: target.binding_id.clone(),
+            policy_key: target.policy_key.clone(),
+            policy_id: policy_id.to_owned(),
+            expected_policy_version: target.expected_policy_version,
+            actual_policy_version: Some(rem.policy_version),
+            changed_fields: Vec::new(),
+            broker_state: "active".to_owned(),
+            local_reader_state: local_state,
+            hub_grant_state: hub_state,
+            reader_fingerprint: Some(rem.reader_fingerprint.clone()),
+            result: "planned".to_owned(),
+            error_code: None,
+        });
+    }
+
+    let pre_conflicts = items.iter().filter(|i| i.result == "conflict").count();
+    if parsed.dry_run || pre_conflicts > 0 {
+        let report = AdoptReport {
+            schema_version: ADOPT_SCHEMA,
+            catalog_id: ctx.catalog_id,
+            catalog_head_seq: ctx.session.state().head_seq(),
+            dry_run: parsed.dry_run,
+            summary: AdoptSummary {
+                total: items.len(),
+                planned: items.iter().filter(|i| i.result == "planned").count(),
+                adopted: 0,
+                conflict: pre_conflicts,
+                failed: 0,
+            },
+            items,
+        };
+        if emit_adopt_report(&report, parsed.json_mode, out, err).is_err() {
+            return ExitCode::FAILURE;
+        }
+        return if parsed.dry_run && pre_conflicts == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
+    let mut halted = false;
+    for (idx, item) in items.iter_mut().enumerate() {
+        if halted {
+            "failed".clone_into(&mut item.result);
+            item.error_code = Some("aborted_after_prior_failure".to_owned());
+            continue;
+        }
+        let &(target, policy_id) = &matched[idx];
+        let set_uuid = set_ids_for_exec[idx].as_deref().expect("checked above");
+        let client_req_id = fresh_req_id("adopt");
+        let req_hash = compute_adopt_request_hash(&ctx.catalog_id, policy_id, set_uuid, target);
+        let adopt_path = format!("/v1/catalogs/{}/policies/{policy_id}/adopt", ctx.catalog_id);
+        let body = json!({
+            "binding_id": target.binding_id,
+            "policy_key": target.policy_key,
+            "client_request_id": client_req_id,
+            "request_hash": req_hash,
+            "expected_policy_version": target.expected_policy_version,
+            "set_id": set_uuid,
+            "set_name": target.set_name,
+            "repository_owner_id": target.owner_id,
+            "repository_id": target.repo_id,
+            "job_workflow_ref": target.job_workflow_ref,
+            "workflow_ref": target.workflow_ref,
+            "ref": target.git_ref,
+            "environment": target.environment,
+            "event_name": target.event_name,
+            "runner_environment": target.runner_environment,
+            "allowed_keys": target.allowed_keys,
+        });
+        let body_bytes = serde_json::to_vec(&body).unwrap_or_default();
+        match ctx.client.request_signed(
+            ctx.identity.identity(),
+            "POST",
+            &adopt_path,
+            "",
+            &ctx.catalog_id,
+            &body_bytes,
+        ) {
+            Ok(reply) if (200..300).contains(&reply.status) => {
+                match serde_json::from_slice::<RemotePolicyView>(&reply.body) {
+                    Ok(adopted_view)
+                        if adopted_view.policy_id == policy_id
+                            && adopted_view.policy_version == target.expected_policy_version
+                            && adopted_view.binding_id.as_deref()
+                                == Some(target.binding_id.as_str())
+                            && adopted_view.policy_key.as_deref()
+                                == Some(target.policy_key.as_str())
+                            && Some(adopted_view.reader_fingerprint.as_str())
+                                == item.reader_fingerprint.as_deref() =>
+                    {
+                        item.actual_policy_version = Some(adopted_view.policy_version);
+                        "adopted".clone_into(&mut item.result);
+                    }
+                    _ => {
+                        "failed".clone_into(&mut item.result);
+                        item.error_code = Some("unexpected_adopt_response".to_owned());
+                        halted = true;
+                    }
+                }
+            }
+            Ok(reply) if (400..500).contains(&reply.status) => {
+                let (code, _, _) = reply.parse_error();
+                "conflict".clone_into(&mut item.result);
+                item.error_code = Some(code);
+                halted = true;
+            }
+            Ok(_) | Err(_) => {
+                "failed".clone_into(&mut item.result);
+                item.error_code = Some("broker_adopt_failed".to_owned());
+                halted = true;
+            }
+        }
+    }
+
+    let summary = AdoptSummary {
+        total: items.len(),
+        planned: 0,
+        adopted: items.iter().filter(|i| i.result == "adopted").count(),
+        conflict: items.iter().filter(|i| i.result == "conflict").count(),
+        failed: items.iter().filter(|i| i.result == "failed").count(),
+    };
+    let ok = summary.conflict == 0 && summary.failed == 0 && summary.adopted == summary.total;
+    let report = AdoptReport {
+        schema_version: ADOPT_SCHEMA,
+        catalog_id: ctx.catalog_id,
+        catalog_head_seq: ctx.session.state().head_seq(),
+        dry_run: false,
+        summary,
+        items,
+    };
+    if emit_adopt_report(&report, parsed.json_mode, out, err).is_err() {
+        return ExitCode::FAILURE;
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 pub fn run_policy_plan(
     args: impl Iterator<Item = String>,
     env: &Env,
@@ -313,6 +957,33 @@ pub fn run_policy_plan(
 
     let has_issues =
         report.summary.conflict > 0 || report.summary.uncertain > 0 || report.summary.failed > 0;
+    if let Some(ref req_out_path) = parsed.out_approval_request {
+        if has_issues {
+            let _ = emit_report(&report, parsed.json_mode, out, err);
+            let _ = writeln!(
+                err,
+                "envs: refusing --out-approval-request while plan has conflicts, uncertain items, or failures"
+            );
+            return ExitCode::FAILURE;
+        }
+        let req = match crate::broker_approval::build_approval_request(
+            &manifest,
+            &report,
+            parsed.ttl_seconds,
+        ) {
+            Ok(r) => r,
+            Err(m) => {
+                let _ = writeln!(err, "envs: {m}");
+                return ExitCode::from(2);
+            }
+        };
+        if let Err(m) =
+            crate::broker_approval::write_private_json_file(Path::new(req_out_path), &req)
+        {
+            let _ = writeln!(err, "envs: {m}");
+            return ExitCode::FAILURE;
+        }
+    }
     if emit_report(&report, parsed.json_mode, out, err).is_err() {
         return ExitCode::FAILURE;
     }
@@ -371,6 +1042,59 @@ pub fn run_policy_apply(
         }
     }
 
+    let verified_approval = if let Some(ref bundle_path) = parsed.approval_bundle {
+        let Ok(state_dir) = state_dir_path(env, err) else {
+            return ExitCode::FAILURE;
+        };
+        let Ok(now_ms) = envs_server::error::now_utc_ms() else {
+            let _ = writeln!(err, "envs: failed reading UTC clock");
+            return ExitCode::FAILURE;
+        };
+        match crate::broker_approval::verify_approval_bundle_file(
+            Path::new(bundle_path),
+            &ctx.session,
+            state_dir,
+            Some(&manifest),
+            now_ms,
+        ) {
+            Ok((bundle, verified)) => {
+                let pre_head = ctx.session.state().head_seq();
+                if bundle.request.catalog_head_seq != pre_head {
+                    let _ = writeln!(
+                        out,
+                        "{}",
+                        json!({
+                            "schema_version": APPLY_SCHEMA,
+                            "catalog_id": ctx.catalog_id,
+                            "result": "conflict",
+                            "error_code": "approval_catalog_drifted",
+                            "expected_head_seq": bundle.request.catalog_head_seq,
+                            "current_head_seq": pre_head,
+                        })
+                    );
+                    return ExitCode::FAILURE;
+                }
+                Some((state_dir, bundle, verified))
+            }
+            Err((code, msg)) => {
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    json!({
+                        "schema_version": APPLY_SCHEMA,
+                        "catalog_id": ctx.catalog_id,
+                        "result": "conflict",
+                        "error_code": code,
+                        "message": msg,
+                    })
+                );
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
     let mut plan = match compute_plan_report(&ctx, &manifest, APPLY_SCHEMA) {
         Ok(r) => r,
         Err(msg) => {
@@ -378,6 +1102,19 @@ pub fn run_policy_apply(
             return ExitCode::FAILURE;
         }
     };
+
+    if let Some((_, ref bundle, _)) = verified_approval
+        && bundle.request.plan_hash != plan.plan_hash
+    {
+        for item in &mut plan.items {
+            "conflict".clone_into(&mut item.result);
+            item.error_code = Some("approval_plan_mismatch".to_owned());
+            item.retryable = false;
+        }
+        plan.summary = summarize_items(&plan.items, None);
+        let _ = emit_report(&plan, parsed.json_mode, out, err);
+        return ExitCode::FAILURE;
+    }
 
     if let Some(ref want_hash) = parsed.plan_hash
         && want_hash != &plan.plan_hash
@@ -395,6 +1132,32 @@ pub fn run_policy_apply(
     if plan.summary.conflict > 0 || plan.summary.uncertain > 0 || plan.summary.failed > 0 {
         let _ = emit_report(&plan, parsed.json_mode, out, err);
         return ExitCode::FAILURE;
+    }
+
+    if let Some((state_dir, _, ref verified)) = verified_approval {
+        let Ok(consume_now_ms) = envs_server::error::now_utc_ms() else {
+            let _ = writeln!(err, "envs: failed reading UTC clock");
+            return ExitCode::FAILURE;
+        };
+        if let Err((code, msg)) = crate::broker_approval::consume_verified_approval(
+            state_dir,
+            &ctx.catalog_id,
+            verified,
+            consume_now_ms,
+        ) {
+            let _ = writeln!(
+                out,
+                "{}",
+                json!({
+                    "schema_version": APPLY_SCHEMA,
+                    "catalog_id": ctx.catalog_id,
+                    "result": "conflict",
+                    "error_code": code,
+                    "message": msg,
+                })
+            );
+            return ExitCode::FAILURE;
+        }
     }
 
     let mut journal = match load_journal(&ctx.journal_path) {
@@ -555,6 +1318,9 @@ struct PlanApplyOpts {
     common: CommonOpts,
     file: Option<String>,
     plan_hash: Option<String>,
+    out_approval_request: Option<String>,
+    ttl_seconds: Option<u64>,
+    approval_bundle: Option<String>,
     broker: Option<String>,
     hub_origin: Option<String>,
     json_mode: bool,
@@ -571,12 +1337,15 @@ struct DoctorOpts {
 
 fn parse_plan_apply(
     mut args: impl Iterator<Item = String>,
-    allow_plan_hash: bool,
+    allow_apply_flags: bool,
 ) -> Result<PlanApplyOpts, String> {
     let mut out = PlanApplyOpts {
         common: CommonOpts::default(),
         file: None,
         plan_hash: None,
+        out_approval_request: None,
+        ttl_seconds: None,
+        approval_bundle: None,
         broker: None,
         hub_origin: None,
         json_mode: false,
@@ -587,10 +1356,27 @@ fn parse_plan_apply(
         }
         match arg.as_str() {
             "--file" => out.file = Some(next_flag_val(&mut args, "--file")?),
-            "--plan-hash" if allow_plan_hash => {
+            "--plan-hash" if allow_apply_flags => {
                 let h = next_flag_val(&mut args, "--plan-hash")?;
                 validate_sha256_prefixed(&h, "--plan-hash")?;
                 out.plan_hash = Some(h);
+            }
+            "--approval-bundle" if allow_apply_flags => {
+                out.approval_bundle = Some(next_flag_val(&mut args, "--approval-bundle")?);
+            }
+            "--out-approval-request" if !allow_apply_flags => {
+                out.out_approval_request =
+                    Some(next_flag_val(&mut args, "--out-approval-request")?);
+            }
+            "--ttl-seconds" if !allow_apply_flags => {
+                let raw = next_flag_val(&mut args, "--ttl-seconds")?;
+                let secs = raw
+                    .parse::<u64>()
+                    .map_err(|_| "--ttl-seconds must be an integer 60..=86400".to_owned())?;
+                if !(60..=86_400).contains(&secs) {
+                    return Err("--ttl-seconds must be between 60 and 86400".to_owned());
+                }
+                out.ttl_seconds = Some(secs);
             }
             "--broker" => out.broker = Some(next_flag_val(&mut args, "--broker")?),
             "--hub-origin" => out.hub_origin = Some(next_flag_val(&mut args, "--hub-origin")?),
@@ -1398,9 +2184,14 @@ fn compute_plan_report(
     })
 }
 
-fn diff_policy_fields(target: &ValidatedPolicy, rem: &RemotePolicyView) -> Vec<String> {
+fn diff_policy_permission_fields(
+    target: &ValidatedPolicy,
+    expected_set_id: Option<&str>,
+    rem: &RemotePolicyView,
+    include_binding_id: bool,
+) -> Vec<String> {
     let mut changed = Vec::new();
-    if rem.binding_id.as_deref() != Some(target.binding_id.as_str()) {
+    if include_binding_id && rem.binding_id.as_deref() != Some(target.binding_id.as_str()) {
         changed.push("binding_id".to_owned());
     }
     if rem.repository_owner_id != target.owner_id {
@@ -1432,11 +2223,20 @@ fn diff_policy_fields(target: &ValidatedPolicy, rem: &RemotePolicyView) -> Vec<S
     if rem_keys != target.allowed_keys {
         changed.push("allowed_keys".to_owned());
     }
+    if let Some(exp_sid) = expected_set_id
+        && rem.set_id.as_deref() != Some(exp_sid)
+    {
+        changed.push("set_id".to_owned());
+    }
     if rem.set_name != target.set_name {
         changed.push("set_name".to_owned());
     }
     changed.sort();
     changed
+}
+
+fn diff_policy_fields(target: &ValidatedPolicy, rem: &RemotePolicyView) -> Vec<String> {
+    diff_policy_permission_fields(target, None, rem, true)
 }
 
 fn compute_plan_hash(catalog_id: &str, items: &[ReportItem]) -> String {
@@ -3448,6 +4248,87 @@ mod tests {
                         }))
                         .unwrap();
                         write_http_resp(&mut stream, 200, &resp);
+                    } else if let Some(pid) = path
+                        .strip_prefix(&format!("{base}/policies/"))
+                        .and_then(|s| s.strip_suffix("/adopt"))
+                        && method == "POST"
+                    {
+                        let v: Value = serde_json::from_slice(&body).unwrap();
+                        let Some(cur) = st.policies.get(pid).cloned() else {
+                            write_http_resp(
+                                &mut stream,
+                                404,
+                                b"{\"error\":\"policy_not_found\",\"message\":\"not found\"}",
+                            );
+                            continue;
+                        };
+                        if !cur["binding_id"].is_null() || !cur["policy_key"].is_null() {
+                            write_http_resp(
+                                &mut stream,
+                                409,
+                                b"{\"error\":\"policy_already_adopted\",\"message\":\"already adopted\"}",
+                            );
+                            continue;
+                        }
+                        if cur["policy_version"].as_u64() != v["expected_policy_version"].as_u64() {
+                            write_http_resp(
+                                &mut stream,
+                                409,
+                                b"{\"error\":\"version_conflict\",\"message\":\"stale\"}",
+                            );
+                            continue;
+                        }
+                        let new_pk = v["policy_key"].as_str().unwrap_or("");
+                        if st
+                            .policies
+                            .values()
+                            .any(|p| p["policy_key"].as_str() == Some(new_pk))
+                        {
+                            write_http_resp(
+                                &mut stream,
+                                409,
+                                b"{\"error\":\"policy_key_conflict\",\"message\":\"duplicate policy_key\"}",
+                            );
+                            continue;
+                        }
+                        let mut cur_keys: Vec<String> = cur["allowed_keys"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter_map(|x| x.as_str().map(str::to_owned))
+                            .collect();
+                        cur_keys.sort();
+                        let mut req_keys: Vec<String> = v["allowed_keys"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter_map(|x| x.as_str().map(str::to_owned))
+                            .collect();
+                        req_keys.sort();
+                        let same = cur["set_id"] == v["set_id"]
+                            && cur["set_name"] == v["set_name"]
+                            && cur["repository_owner_id"] == v["repository_owner_id"]
+                            && cur["repository_id"] == v["repository_id"]
+                            && cur["job_workflow_ref"] == v["job_workflow_ref"]
+                            && cur["workflow_ref"] == v["workflow_ref"]
+                            && cur["ref"] == v["ref"]
+                            && cur["environment"] == v["environment"]
+                            && cur["event_name"] == v["event_name"]
+                            && cur["runner_environment"] == v["runner_environment"]
+                            && cur_keys == req_keys;
+                        if !same {
+                            write_http_resp(
+                                &mut stream,
+                                409,
+                                b"{\"error\":\"policy_mismatch\",\"message\":\"mismatch\"}",
+                            );
+                            continue;
+                        }
+                        let mut updated = cur;
+                        updated["binding_id"] = v["binding_id"].clone();
+                        updated["policy_key"] = v["policy_key"].clone();
+                        st.policies.insert(pid.to_owned(), updated.clone());
+                        write_http_resp(&mut stream, 200, &serde_json::to_vec(&updated).unwrap());
                     } else if let Some(pid) = path.strip_prefix(&format!("{base}/policies/")) {
                         if method == "GET" {
                             if let Some(pol) = st.policies.get(pid) {
@@ -4288,6 +5169,416 @@ mod tests {
 
         stop.store(true, Ordering::Relaxed);
         let _ = Zeroizing::new(sentinel.to_owned());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn v1_policy_adopt_preserves_id_reader_and_passes_plan_doctor() {
+        let root = temp_dir("adopt");
+        let state_dir = root.join("state");
+        let mut sdb = DirBuilder::new();
+        sdb.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            sdb.mode(0o700);
+        }
+        sdb.create(&state_dir).unwrap();
+        let cat_path = root.join("catalog.sqlite");
+        let key_path = root.join("owner.key");
+
+        let owner = Identity::generate().unwrap();
+        let key_bytes = envs_crypto::identity_file::encode_plain(&owner);
+        envs_crypto::identity_file::save(&key_path, &key_bytes, true).unwrap();
+
+        let trust = TrustStore::new(&state_dir.join("trust")).unwrap();
+        let mut session = Session::create(&cat_path, &owner, "root", trust).unwrap();
+        session.set_create(&owner, "ci-scan", &[]).unwrap();
+        session.set_create(&owner, "ci-promo", &[]).unwrap();
+        session
+            .version_put(
+                &owner,
+                "ci-scan",
+                "SCAN_TOKEN",
+                b"SYNTH_SCAN_VAL",
+                &PutOptions::default(),
+            )
+            .unwrap();
+        session
+            .version_put(
+                &owner,
+                "ci-promo",
+                "PROMO_TOKEN",
+                b"SYNTH_PROMO_VAL",
+                &PutOptions::default(),
+            )
+            .unwrap();
+
+        let r1 = Identity::generate().unwrap();
+        let r2 = Identity::generate().unwrap();
+        let r1_fp = session
+            .identity_add(
+                &owner,
+                &r1.x25519_public(),
+                &r1.ed25519_public(),
+                Role::Reader,
+                "v1-reader-scan",
+            )
+            .unwrap();
+        let r2_fp = session
+            .identity_add(
+                &owner,
+                &r2.x25519_public(),
+                &r2.ed25519_public(),
+                Role::Reader,
+                "v1-reader-promo",
+            )
+            .unwrap();
+        session.set_grant(&owner, "ci-scan", &r1_fp).unwrap();
+        session.set_grant(&owner, "ci-promo", &r2_fp).unwrap();
+
+        let catalog_id = format_uuid(&session.state().catalog_id);
+        let genesis_hash = session.state().genesis_hash;
+        let head_hash = session.state().head_hash();
+        let head_seq = session.state().head_seq();
+        let set_scan_id = format_uuid(&session.state().set_by_name("ci-scan").unwrap().id);
+        let set_promo_id = format_uuid(&session.state().set_by_name("ci-promo").unwrap().id);
+
+        let (hub_origin, broker_origin, srv_state, stop) =
+            spawn_mock_servers(catalog_id.clone(), genesis_hash, head_hash);
+        let trust_re = TrustStore::new(&state_dir.join("trust")).unwrap();
+        seed_hub_pin(&trust_re, &session, &hub_origin);
+        drop(session);
+
+        let pid1 = "01950000-0000-7000-8000-00000000aa01";
+        let pid2 = "01950000-0000-7000-8000-00000000aa02";
+        {
+            let mut st = srv_state.lock().unwrap();
+            st.hub_entries = vec![(head_seq, head_hash)];
+            st.policies.insert(
+                pid1.to_owned(),
+                json!({
+                    "catalog_id": catalog_id,
+                    "policy_id": pid1,
+                    "binding_id": null,
+                    "policy_key": null,
+                    "policy_version": 1,
+                    "policy_hash": "sha256:v1scan",
+                    "set_id": set_scan_id,
+                    "set_name": "ci-scan",
+                    "reader_fingerprint": r1_fp,
+                    "repository_owner_id": "92999679",
+                    "repository_id": "1001",
+                    "job_workflow_ref": "modootoday/x.ws.github/.github/workflows/scan.yml@refs/heads/main",
+                    "workflow_ref": "modootoday/x.ws.github/.github/workflows/scan.yml@refs/heads/main",
+                    "ref": "refs/heads/main",
+                    "environment": null,
+                    "event_name": "workflow_dispatch",
+                    "runner_environment": "self-hosted",
+                    "allowed_keys": ["SCAN_TOKEN"],
+                }),
+            );
+            st.policies.insert(
+                pid2.to_owned(),
+                json!({
+                    "catalog_id": catalog_id,
+                    "policy_id": pid2,
+                    "binding_id": null,
+                    "policy_key": null,
+                    "policy_version": 1,
+                    "policy_hash": "sha256:v1promo",
+                    "set_id": set_promo_id,
+                    "set_name": "ci-promo",
+                    "reader_fingerprint": r2_fp,
+                    "repository_owner_id": "92999679",
+                    "repository_id": "1002",
+                    "job_workflow_ref": "modootoday/x.module.promotion/.github/workflows/promo.yml@refs/heads/main",
+                    "workflow_ref": "modootoday/x.module.promotion/.github/workflows/promo.yml@refs/heads/main",
+                    "ref": "refs/heads/main",
+                    "environment": "production",
+                    "event_name": "workflow_dispatch",
+                    "runner_environment": "self-hosted",
+                    "allowed_keys": ["PROMO_TOKEN"],
+                }),
+            );
+        }
+
+        let manifest_path = root.join("manifest.json");
+        fs::write(
+            &manifest_path,
+            serde_json::to_vec(&json!({
+                "schema_version": "envs.broker.policy-manifest.v1",
+                "catalog_id": catalog_id,
+                "policies": [
+                    {
+                        "binding_id": "ev08-scanner",
+                        "state": "present",
+                        "expected_policy_version": 1,
+                        "owner_id": "92999679",
+                        "repo_id": "1001",
+                        "workflow_ref": "modootoday/x.ws.github/.github/workflows/scan.yml@refs/heads/main",
+                        "job_workflow_ref": "modootoday/x.ws.github/.github/workflows/scan.yml@refs/heads/main",
+                        "git_ref": "refs/heads/main",
+                        "event_name": "workflow_dispatch",
+                        "environment": null,
+                        "runner_environment": "self-hosted",
+                        "set_name": "ci-scan",
+                        "allowed_keys": ["SCAN_TOKEN"]
+                    },
+                    {
+                        "binding_id": "ev08-promotion",
+                        "state": "present",
+                        "expected_policy_version": 1,
+                        "owner_id": "92999679",
+                        "repo_id": "1002",
+                        "workflow_ref": "modootoday/x.module.promotion/.github/workflows/promo.yml@refs/heads/main",
+                        "job_workflow_ref": "modootoday/x.module.promotion/.github/workflows/promo.yml@refs/heads/main",
+                        "git_ref": "refs/heads/main",
+                        "event_name": "workflow_dispatch",
+                        "environment": "production",
+                        "runner_environment": "self-hosted",
+                        "set_name": "ci-promo",
+                        "allowed_keys": ["PROMO_TOKEN"]
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let env = Env {
+            kek: crate::args::Kek::Unset,
+            terminal: None,
+            state_dir: StateDir::Found(state_dir),
+            keychain: None,
+            catalog: Some(cat_path.display().to_string()),
+            identity: Some(key_path.display().to_string()),
+            hub_bearer_token: crate::args::BearerTokenEnv::Unset,
+            actions_id_token_request_url: None,
+            actions_id_token_request_token: crate::args::BearerTokenEnv::Unset,
+            broker_origin: Some(broker_origin),
+        };
+        let m_str = manifest_path.display().to_string();
+
+        // 1. Before adoption, both plan and doctor fail with 2 add/version_conflict, 0 orphan readers.
+        let (code, pre_plan, pre_plan_err) = run_cli(
+            &env,
+            &[
+                "broker",
+                "policy",
+                "plan",
+                "--file",
+                &m_str,
+                "--hub-origin",
+                &hub_origin,
+                "--json",
+            ],
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let pre_plan_j: Value = serde_json::from_str(&pre_plan)
+            .unwrap_or_else(|e| panic!("bad json `{pre_plan}` stderr=`{pre_plan_err}`: {e}"));
+        assert_eq!(pre_plan_j["summary"]["add"], 2);
+        assert_eq!(pre_plan_j["summary"]["conflict"], 2);
+
+        let (code, pre_doc, _) = run_cli(
+            &env,
+            &[
+                "broker",
+                "doctor",
+                "--file",
+                &m_str,
+                "--hub-origin",
+                &hub_origin,
+                "--json",
+            ],
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let pre_doc_j: Value = serde_json::from_str(&pre_doc).unwrap();
+        assert_eq!(pre_doc_j["summary"]["conflict"], 2);
+        assert_eq!(pre_doc_j["summary"]["orphan_readers"], 0);
+
+        // 2. Mismatched manifest field MUST fail closed with policy_mismatch and 0 writes.
+        let bad_manifest = root.join("bad-manifest.json");
+        fs::write(
+            &bad_manifest,
+            serde_json::to_vec(&json!({
+                "schema_version": "envs.broker.policy-manifest.v1",
+                "catalog_id": catalog_id,
+                "policies": [{
+                    "binding_id": "ev08-scanner",
+                    "state": "present",
+                    "expected_policy_version": 1,
+                    "owner_id": "92999679",
+                    "repo_id": "1001",
+                    "workflow_ref": "modootoday/x.ws.github/.github/workflows/scan.yml@refs/heads/main",
+                    "job_workflow_ref": "modootoday/x.ws.github/.github/workflows/scan.yml@refs/heads/main",
+                    "git_ref": "refs/heads/main",
+                    "event_name": "workflow_dispatch",
+                    "environment": null,
+                    "runner_environment": "self-hosted",
+                    "set_name": "ci-scan",
+                    "allowed_keys": ["SCAN_TOKEN", "EXTRA_FORBIDDEN"]
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let bad_str = bad_manifest.display().to_string();
+        let (code, bad_out, _) = run_cli(
+            &env,
+            &[
+                "broker",
+                "policy",
+                "adopt",
+                "--file",
+                &bad_str,
+                "--policy-id",
+                pid1,
+                "--binding-id",
+                "ev08-scanner",
+                "--hub-origin",
+                &hub_origin,
+                "--json",
+            ],
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let bad_j: Value = serde_json::from_str(&bad_out).unwrap();
+        assert_eq!(bad_j["items"][0]["error_code"], "policy_mismatch");
+
+        // 3. Dry-run passes cleanly without modifying state.
+        let adopt_arg1 = format!("ev08-scanner={pid1}");
+        let adopt_arg2 = format!("ev08-promotion={pid2}");
+        let (code, dry_out, dry_err) = run_cli(
+            &env,
+            &[
+                "broker",
+                "policy",
+                "adopt",
+                "--file",
+                &m_str,
+                "--adopt",
+                &adopt_arg1,
+                "--adopt",
+                &adopt_arg2,
+                "--dry-run",
+                "--hub-origin",
+                &hub_origin,
+                "--json",
+            ],
+        );
+        assert_eq!(code, ExitCode::SUCCESS, "stderr={dry_err} out={dry_out}");
+        let dry_j: Value = serde_json::from_str(&dry_out).unwrap();
+        assert_eq!(dry_j["summary"]["planned"], 2);
+        assert_eq!(dry_j["summary"]["adopted"], 0);
+
+        // 4. Real adopt attaches binding_id + policy_key while preserving policy_id, reader, and version=1.
+        let (code, adopt_out, adopt_err) = run_cli(
+            &env,
+            &[
+                "broker",
+                "policy",
+                "adopt",
+                "--file",
+                &m_str,
+                "--adopt",
+                &adopt_arg1,
+                "--adopt",
+                &adopt_arg2,
+                "--hub-origin",
+                &hub_origin,
+                "--json",
+            ],
+        );
+        assert_eq!(
+            code,
+            ExitCode::SUCCESS,
+            "stderr={adopt_err} out={adopt_out}"
+        );
+        let adopt_j: Value = serde_json::from_str(&adopt_out).unwrap();
+        assert_eq!(adopt_j["summary"]["adopted"], 2);
+        assert_eq!(adopt_j["summary"]["conflict"], 0);
+        assert_eq!(adopt_j["items"][0]["policy_id"], pid1);
+        assert_eq!(adopt_j["items"][0]["actual_policy_version"], 1);
+        assert_eq!(adopt_j["items"][0]["reader_fingerprint"], r1_fp);
+        assert_eq!(adopt_j["items"][1]["policy_id"], pid2);
+        assert_eq!(adopt_j["items"][1]["actual_policy_version"], 1);
+        assert_eq!(adopt_j["items"][1]["reader_fingerprint"], r2_fp);
+        assert_eq!(srv_state.lock().unwrap().prepare_calls, 0);
+        assert_eq!(srv_state.lock().unwrap().put_calls, 0);
+
+        // 5. Re-running adopt fails closed with policy_already_adopted.
+        let (code, readopt_out, _) = run_cli(
+            &env,
+            &[
+                "broker",
+                "policy",
+                "adopt",
+                "--file",
+                &m_str,
+                "--adopt",
+                &adopt_arg1,
+                "--hub-origin",
+                &hub_origin,
+                "--json",
+            ],
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let readopt_j: Value = serde_json::from_str(&readopt_out).unwrap();
+        assert_eq!(
+            readopt_j["items"][0]["error_code"],
+            "policy_already_adopted"
+        );
+
+        // 6. Post-adoption: BOTH plan and doctor --file return exit 0, noop 2, conflict/orphan/unsynced 0!
+        let (code, post_plan, post_plan_err) = run_cli(
+            &env,
+            &[
+                "broker",
+                "policy",
+                "plan",
+                "--file",
+                &m_str,
+                "--hub-origin",
+                &hub_origin,
+                "--json",
+            ],
+        );
+        assert_eq!(
+            code,
+            ExitCode::SUCCESS,
+            "stderr={post_plan_err} out={post_plan}"
+        );
+        let post_plan_j: Value = serde_json::from_str(&post_plan).unwrap();
+        assert_eq!(post_plan_j["summary"]["noop"], 2);
+        assert_eq!(post_plan_j["summary"]["conflict"], 0);
+        assert_eq!(post_plan_j["summary"]["orphan_readers"], 0);
+        assert_eq!(post_plan_j["summary"]["unsynced_policies"], 0);
+
+        let (code, post_doc, post_doc_err) = run_cli(
+            &env,
+            &[
+                "broker",
+                "doctor",
+                "--file",
+                &m_str,
+                "--hub-origin",
+                &hub_origin,
+                "--json",
+            ],
+        );
+        assert_eq!(
+            code,
+            ExitCode::SUCCESS,
+            "stderr={post_doc_err} out={post_doc}"
+        );
+        let post_doc_j: Value = serde_json::from_str(&post_doc).unwrap();
+        assert_eq!(post_doc_j["summary"]["noop"], 2);
+        assert_eq!(post_doc_j["summary"]["conflict"], 0);
+        assert_eq!(post_doc_j["summary"]["orphan_readers"], 0);
+        assert_eq!(post_doc_j["summary"]["unsynced_policies"], 0);
+
+        stop.store(true, Ordering::Relaxed);
         let _ = fs::remove_dir_all(&root);
     }
 }

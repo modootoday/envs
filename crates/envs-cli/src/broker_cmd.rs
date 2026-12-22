@@ -1,6 +1,6 @@
 //! `envs broker <opt-in|policy|run|audit>` owner control-plane commands (`docs/protocol/broker-v1.md`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
@@ -15,6 +15,7 @@ use envs_server::protocol::{decode_lower_hex_fixed as decode_hex_key, parse_uuid
 use envs_store::Session;
 
 use crate::args::Env;
+use crate::broker_approval;
 use crate::broker_client::{BrokerClient, resolve_broker_origin};
 use crate::broker_reconcile;
 use crate::catalog::{
@@ -29,11 +30,15 @@ Usage: envs broker opt-in <status|enable|disable> [--acknowledge-mode2] [--broke
        envs broker policy show <policy_id> [--broker <url>] [--json] [common]
        envs broker policy revoke <policy_id> [--broker <url>] [--json] [common]
        envs broker policy create --set <set> --repo-id <id> --owner-id <id> --job-workflow-ref <ref> --workflow-ref <ref> --git-ref <ref> --key <k>... [--expected-version <n>] [--environment <e>] [--event-name <ev>] [--runner-env <re>] [--broker <url>] [--hub-origin <url>] [--json] [common]
-       envs broker policy plan --file <manifest> [--broker <url>] [--hub-origin <url>] [--json] [common]
-       envs broker policy apply --file <manifest> [--plan-hash <sha256:...>] [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker policy plan --file <manifest> [--out-approval-request <path>] [--ttl-seconds <n>] [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker policy apply --file <manifest> [--plan-hash <sha256:...>] [--approval-bundle <path>] [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker policy adopt --file <manifest> (--policy-id <uuid> --binding-id <id> [--set <set>] | --adopt <binding_id>[:<set>]=<policy_uuid>...) [--dry-run] [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker approval <sign|verify> ...
        envs broker doctor [--file <manifest>] [--fix-orphans] [--broker <url>] [--hub-origin <url>] [--json] [common]
        envs broker run revoke <run_id> [--attempt <n>] [--broker <url>] [--json] [common]
-       envs broker audit [--limit <n>] [--broker <url>] [--json] [common]\n";
+       envs broker audit [--repo-id <id>] [--policy-id <uuid>] [--policy-version <n>] [--run-id <id>] [--result <allow|deny|expired|revoked|adopted>] [--since <rfc3339|ms>] [--limit <n>] [--broker <url>] [--json] [common]
+       envs broker usage [--repo-id <id>] [--unused-days <n>] [--unused-since <rfc3339>] [--broker <url>] [--json] [common]
+       envs broker rotation-status [--repo-id <id>] [--policy-id <uuid>] [--broker <url>] [--json] [common]\n";
 
 #[derive(Debug, Deserialize)]
 struct PrepareResponse {
@@ -68,9 +73,12 @@ pub fn run(
         }
         "opt-in" => run_opt_in(&mut args, env, input, out, err),
         "policy" => run_policy(&mut args, env, input, out, err),
+        "approval" => broker_approval::run_approval(args, env, input, out, err),
         "doctor" => broker_reconcile::run_doctor(args, env, input, out, err),
         "run" => run_run(&mut args, env, input, out, err),
         "audit" => run_audit(&mut args, env, input, out, err),
+        "usage" => broker_approval::run_usage(args, env, input, out, err),
+        "rotation-status" => broker_approval::run_rotation_status(args, env, input, out, err),
         other => {
             let _ = writeln!(
                 err,
@@ -324,7 +332,7 @@ fn run_policy(
     let Some(verb) = args.next() else {
         let _ = writeln!(
             err,
-            "envs: expected `policy <list|show|revoke|create|plan|apply>`\n{BROKER_USAGE}"
+            "envs: expected `policy <list|show|revoke|create|plan|apply|adopt>`\n{BROKER_USAGE}"
         );
         return ExitCode::from(2);
     };
@@ -335,6 +343,7 @@ fn run_policy(
         "create" => run_policy_create(args, env, input, out, err),
         "plan" => broker_reconcile::run_policy_plan(args, env, input, out, err),
         "apply" => broker_reconcile::run_policy_apply(args, env, input, out, err),
+        "adopt" => broker_reconcile::run_policy_adopt(args, env, input, out, err),
         other => {
             let _ = writeln!(
                 err,
@@ -800,6 +809,7 @@ fn run_run(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn run_audit(
     args: &mut impl Iterator<Item = String>,
     env: &Env,
@@ -809,6 +819,12 @@ fn run_audit(
 ) -> ExitCode {
     let mut common = CommonOpts::default();
     let mut broker = None;
+    let mut repo_id: Option<String> = None;
+    let mut policy_id: Option<String> = None;
+    let mut policy_version: Option<String> = None;
+    let mut run_id: Option<String> = None;
+    let mut result_filter: Option<String> = None;
+    let mut since: Option<String> = None;
     let mut limit = "50".to_owned();
     let mut json_mode = false;
     while let Some(arg) = args.next() {
@@ -828,10 +844,95 @@ fn run_audit(
                     return ExitCode::from(2);
                 }
             },
-            "--limit" => match next_val(args, "--limit") {
-                Ok(v) if v.bytes().all(|b| b.is_ascii_digit()) => limit = v,
+            "--repo-id" => match next_val(args, "--repo-id") {
+                Ok(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
+                    repo_id = Some(v);
+                }
                 Ok(_) => {
-                    let _ = writeln!(err, "envs: --limit must be numeric");
+                    let _ = writeln!(err, "envs: --repo-id must be numeric");
+                    return ExitCode::from(2);
+                }
+                Err(m) => {
+                    let _ = writeln!(err, "envs: {m}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--policy-id" => match next_val(args, "--policy-id") {
+                Ok(v) if parse_uuidv7_strict(&v).is_ok() => policy_id = Some(v),
+                Ok(_) => {
+                    let _ = writeln!(err, "envs: --policy-id must be canonical UUIDv7");
+                    return ExitCode::from(2);
+                }
+                Err(m) => {
+                    let _ = writeln!(err, "envs: {m}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--policy-version" => match next_val(args, "--policy-version") {
+                Ok(v) if v.parse::<u64>().is_ok_and(|n| n >= 1) => policy_version = Some(v),
+                Ok(_) => {
+                    let _ = writeln!(err, "envs: --policy-version must be an integer >= 1");
+                    return ExitCode::from(2);
+                }
+                Err(m) => {
+                    let _ = writeln!(err, "envs: {m}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--run-id" => match next_val(args, "--run-id") {
+                Ok(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
+                    run_id = Some(v);
+                }
+                Ok(_) => {
+                    let _ = writeln!(err, "envs: --run-id must be numeric");
+                    return ExitCode::from(2);
+                }
+                Err(m) => {
+                    let _ = writeln!(err, "envs: {m}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--result" => match next_val(args, "--result") {
+                Ok(v)
+                    if matches!(
+                        v.as_str(),
+                        "allow" | "deny" | "expired" | "revoked" | "adopted"
+                    ) =>
+                {
+                    result_filter = Some(v);
+                }
+                Ok(_) => {
+                    let _ = writeln!(
+                        err,
+                        "envs: --result must be allow, deny, expired, revoked, or adopted"
+                    );
+                    return ExitCode::from(2);
+                }
+                Err(m) => {
+                    let _ = writeln!(err, "envs: {m}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--since" => match next_val(args, "--since") {
+                Ok(v)
+                    if v.bytes().all(|b| b.is_ascii_digit())
+                        || broker_approval::parse_rfc3339_utc_ms_flex(&v).is_ok() =>
+                {
+                    since = Some(v);
+                }
+                Ok(_) => {
+                    let _ = writeln!(err, "envs: --since must be RFC3339 UTC or epoch ms");
+                    return ExitCode::from(2);
+                }
+                Err(m) => {
+                    let _ = writeln!(err, "envs: {m}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--limit" => match next_val(args, "--limit") {
+                Ok(v) if v.parse::<u64>().is_ok_and(|n| (1..=200).contains(&n)) => limit = v,
+                Ok(_) => {
+                    let _ = writeln!(err, "envs: --limit must be an integer 1..=200");
                     return ExitCode::from(2);
                 }
                 Err(m) => {
@@ -850,9 +951,27 @@ fn run_audit(
         return ExitCode::FAILURE;
     };
     let path = format!("/v1/catalogs/{}/audit", ctx.catalog_id);
-    let mut params = BTreeMap::new();
-    params.insert("limit", limit);
-    let query = format!("limit={}", params.get("limit").map_or("50", String::as_str));
+    let mut qs = url::form_urlencoded::Serializer::new(String::new());
+    if let Some(ref v) = repo_id {
+        qs.append_pair("repo_id", v);
+    }
+    if let Some(ref v) = policy_id {
+        qs.append_pair("policy_id", v);
+    }
+    if let Some(ref v) = policy_version {
+        qs.append_pair("policy_version", v);
+    }
+    if let Some(ref v) = run_id {
+        qs.append_pair("run_id", v);
+    }
+    if let Some(ref v) = result_filter {
+        qs.append_pair("result", v);
+    }
+    if let Some(ref v) = since {
+        qs.append_pair("since", v);
+    }
+    qs.append_pair("limit", &limit);
+    let query = qs.finish();
     match ctx.client.request_signed(
         ctx.identity.identity(),
         "GET",

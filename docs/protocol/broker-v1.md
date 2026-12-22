@@ -216,3 +216,26 @@ Extends `broker-v1` backward-compatibly (`adr:envs/20261221231637`):
    - `envs broker policy plan|apply` and `envs broker doctor`: `schema_version` (`envs.broker.{plan,apply,doctor}.v1`), `catalog_id`, `catalog_head_seq`, `plan_hash`, `summary`, `items[]`, and (for `doctor`) `undeclared_orphans[]`.
    - `envs catalog inspect --json`: `envs.catalog.inspect.v1` non-secret metadata only.
    - Exit codes: `0` (settled/clean), `1` (conflict/uncertain/failed/drift, emitting JSON), `2` (usage or manifest schema validation error).
+
+---
+
+## 8. `broker-v1.2` Owner Batch Approvals, Filtered Audit, Usage & Rotation Status (`P1+P2`)
+
+Extends `broker-v1.1` cleanly (`adr:envs/20261222040702`):
+
+1. **Owner Batch Approval Artifacts (`envs.broker.approval-request.v1` / `envs.broker.approval-bundle.v1`)**:
+   - `envs broker policy plan --file <manifest> --out-approval-request <req.json> [--ttl-seconds <n>]`: binds `manifest_hash = "sha256:" + hex(sha256(ctx("broker-v1.2-manifest", [canonical_manifest_json])))`, `plan_hash`, `catalog_head_seq`, and `expires_at` (default `1800`s, max `86400`s). Refuses to write an approval request when conflicts exist.
+   - `envs broker approval sign --in <req.json> --out <bundle.json>`: verifies active `Owner` role in target catalog, confirms expiry, signs `ctx("broker-v1.2-approval", [canonical_request_json])` with Owner Ed25519 key, and writes `0600`.
+   - `envs broker approval verify --in <bundle.json> [--file <manifest>]` & `envs broker policy apply --file <manifest> --approval-bundle <bundle.json>`: enforces Ed25519 signature, active `Owner` check, `now < expires_at`, `manifest_hash`, `plan_hash`, `catalog_head_seq`, and replay protection (`<state_dir>/broker-approvals/<catalog_id>.json`) before any mutation (`0` writes on mismatch).
+2. **Audit Filtering & Secret Version Tracking**:
+   - `POST /v1/exchange` stores `catalog_head_seq` and `secret_versions` (`{ key_name: integer_version }`, zero secret values) in `audit_log` for `allow` events.
+   - `GET /v1/catalogs/{id}/audit` & `envs broker audit` accept `--repo-id`, `--policy-id`, `--policy-version`, `--run-id`, `--result`, `--since`, and `--limit`.
+3. **Usage Analytics & Rotation Freshness**:
+   - `GET /v1/catalogs/{id}/usage` & `envs broker usage` report per-policy / per-repository exchange counts, `last_allow_at`, `last_secret_versions`, and `unused` detection (`--unused-days` / `--unused-since`).
+   - `envs broker rotation-status` joins `/usage` `last_secret_versions` against local Catalog v5 active secret versions (`up_to_date | stale | never_issued | missing_in_set`) without printing or exporting secret plaintext.
+4. **Legacy v1 Policy Adoption (`POST /v1/catalogs/{id}/policies/{policy_id}/adopt`)**:
+   - Attaches `(binding_id, policy_key)` one-way onto an existing `broker-v1` policy (`binding_id = NULL`, `policy_key = NULL`) in place without generating a new `policy_id`, preparing a new `Reader`, bumping `policy_version`, or mutating Catalog v5 / Hub v2.
+   - Fails closed with `409 policy_mismatch` if any permission field disagrees, `409 policy_already_adopted` once bound, `409 policy_key_conflict` on duplicate `policy_key`, `409 version_conflict` on stale `expected_policy_version`, and `403 forbidden` for `mcp_readonly`.
+   - CLI: `envs broker policy adopt --file <manifest> (--policy-id <uuid> --binding-id <id> [--set <set>] | --adopt <binding_id>[:<set>]=<policy_uuid>...) [--dry-run] [--json]` (emits `envs.broker.adopt.v1`).
+5. **Remote MCP Service Integration (`POST /v1/catalogs/{id}/policies/{policy_id}/revoke-approved`)**:
+   - Authenticates read-only MCP delegate (`mcp_readonly`) via `broker-v1-req` headers while independently verifying the embedded Owner Ed25519 `PlanApprovalChallenge` signature, expiry, single-use nonce, and `expected_policy_version` CAS on `envs-broker`.
