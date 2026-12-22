@@ -4,6 +4,7 @@ use std::process::ExitCode;
 mod access;
 mod args;
 mod backup;
+mod broker_approval;
 mod broker_client;
 mod broker_cmd;
 mod broker_reconcile;
