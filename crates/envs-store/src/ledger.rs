@@ -116,6 +116,16 @@ impl DriftReport {
     }
 }
 
+/// Summary of one target scope stored in [`PushLedger`], containing metadata only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushTargetSummary {
+    pub target_id: String,
+    pub connector_name: String,
+    pub scope: String,
+    pub key_count: usize,
+    pub last_pushed_at: String,
+}
+
 /// Hardened local SQLite store recording connector pushes without storing secret plaintext.
 #[derive(Debug)]
 pub struct PushLedger {
@@ -376,6 +386,34 @@ impl PushLedger {
             scope: scope.to_owned(),
             entries,
         })
+    }
+
+    /// Summarizes all recorded push targets by `(target_id, connector_name, scope)`.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::Sqlite`] or [`StoreError::File`] if stored rows are malformed.
+    pub fn summarize_targets(&self) -> Result<Vec<PushTargetSummary>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT target_id, connector_name, scope, COUNT(DISTINCT secret_name), MAX(pushed_at)
+             FROM push_ledger
+             GROUP BY target_id, connector_name, scope
+             ORDER BY target_id ASC, scope ASC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let count_raw: i64 = row.get(3)?;
+            let key_count = usize::try_from(count_raw)
+                .map_err(|_| StoreError::File("push_ledger count out of range"))?;
+            out.push(PushTargetSummary {
+                target_id: row.get(0)?,
+                connector_name: row.get(1)?,
+                scope: row.get(2)?,
+                key_count,
+                last_pushed_at: row.get(4)?,
+            });
+        }
+        Ok(out)
     }
 }
 

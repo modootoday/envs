@@ -579,145 +579,297 @@ fn run_push(
     let Ok(mut ctx) = open_hub_ctx(&common, env, input, err) else {
         return ExitCode::FAILURE;
     };
-    let head_path = format!("/v2/catalogs/{}/head", ctx.catalog_id);
-    let head_reply = match ctx.signed("GET", &head_path, "", &[]) {
-        Ok(r) => r,
+    match push_session_to_hub(
+        &ctx.session,
+        &ctx.trust,
+        &mut ctx.pin,
+        &ctx.client,
+        ctx.identity.identity(),
+        &ctx.catalog_id,
+        Some(out),
+    ) {
+        Ok(_) => ExitCode::SUCCESS,
         Err(msg) => {
             let _ = writeln!(err, "envs: {msg}");
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
+    }
+}
+
+/// Result of comparing local catalog head against linked Hub v2.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HubSyncCheck {
+    InSync {
+        origin: String,
+        head_seq: u64,
+    },
+    PendingPush {
+        origin: String,
+        local_seq: u64,
+        remote_seq: u64,
+    },
+    Behind {
+        origin: String,
+        local_seq: u64,
+        remote_seq: u64,
+    },
+    Diverged {
+        origin: String,
+        local_seq: u64,
+        remote_seq: u64,
+    },
+    Unlinked,
+    Unknown {
+        origin: Option<String>,
+    },
+}
+
+/// Inspects Hub v2 remote head parity for `session` without mutating any state.
+pub fn check_hub_sync(
+    session: &Session,
+    trust: &TrustStore,
+    identity: &Identity,
+    hub_origin_override: Option<&str>,
+) -> HubSyncCheck {
+    let Ok(Some(pin)) = trust.load_hub_pin(&session.state().genesis_hash) else {
+        return HubSyncCheck::Unlinked;
     };
-    if head_reply.status != 200 {
-        return report_http_err(&head_reply, err);
+    if let Some(ov) = hub_origin_override
+        && let Ok(parsed) = parse_hub_origin(ov)
+        && parsed.canonical_origin != pin.hub_origin
+    {
+        return HubSyncCheck::Unknown {
+            origin: Some(pin.hub_origin),
+        };
     }
-    let Ok(remote_head) = serde_json::from_slice::<HeadRespView>(&head_reply.body) else {
-        let _ = writeln!(err, "envs: malformed /head response");
-        return ExitCode::FAILURE;
+    let origin = pin.hub_origin.clone();
+    let Ok(client) = HubClient::new(&origin) else {
+        return HubSyncCheck::Unknown {
+            origin: Some(origin),
+        };
     };
-    if let Err(msg) = ctx.verify_receipt(&remote_head.receipt).and_then(|()| {
-        check_head_matches_receipt(
-            remote_head.head_seq,
-            &remote_head.head_hash,
-            &remote_head.receipt,
-        )
-    }) {
-        let _ = writeln!(err, "envs: {msg}");
-        return ExitCode::FAILURE;
+    let catalog_id = format_uuid(&session.state().catalog_id);
+    let head_path = format!("/v2/catalogs/{catalog_id}/head");
+    let Ok(reply) =
+        client.request_signed(identity, "GET", &head_path, "", Some(&catalog_id), &[], &[])
+    else {
+        return HubSyncCheck::Unknown {
+            origin: Some(origin),
+        };
+    };
+    if reply.status != 200 {
+        return HubSyncCheck::Unknown {
+            origin: Some(origin),
+        };
     }
-    let local_seq = ctx.session.state().head_seq();
-    if remote_head.head_seq > local_seq {
-        let _ = writeln!(
-            err,
-            "envs: hub has newer entries (remote seq {} > local seq {local_seq}); run `envs hub pull` first",
-            remote_head.head_seq
-        );
-        return ExitCode::FAILURE;
+    let Ok(remote_head) = serde_json::from_slice::<HeadRespView>(&reply.body) else {
+        return HubSyncCheck::Unknown {
+            origin: Some(origin),
+        };
+    };
+    let Ok(now_ms) = now_utc_ms() else {
+        return HubSyncCheck::Unknown {
+            origin: Some(origin),
+        };
+    };
+    if verify_and_record_receipt(trust, &pin, &remote_head.receipt, session.state(), now_ms)
+        .and_then(|()| {
+            check_head_matches_receipt(
+                remote_head.head_seq,
+                &remote_head.head_hash,
+                &remote_head.receipt,
+            )
+        })
+        .is_err()
+    {
+        return HubSyncCheck::Unknown {
+            origin: Some(origin),
+        };
     }
-    if remote_head.head_seq == local_seq {
-        if remote_head.head_hash != hex_lower(&ctx.session.state().head_hash()) {
-            let _ = writeln!(
-                err,
-                "envs: hub security error: head hash diverged at seq {local_seq}"
-            );
-            return ExitCode::FAILURE;
+    let local_seq = session.state().head_seq();
+    let local_hash = hex_lower(&session.state().head_hash());
+    match local_seq.cmp(&remote_head.head_seq) {
+        std::cmp::Ordering::Equal if local_hash == remote_head.head_hash => HubSyncCheck::InSync {
+            origin,
+            head_seq: remote_head.head_seq,
+        },
+        std::cmp::Ordering::Equal => HubSyncCheck::Diverged {
+            origin,
+            local_seq,
+            remote_seq: remote_head.head_seq,
+        },
+        std::cmp::Ordering::Greater => HubSyncCheck::PendingPush {
+            origin,
+            local_seq,
+            remote_seq: remote_head.head_seq,
+        },
+        std::cmp::Ordering::Less => HubSyncCheck::Behind {
+            origin,
+            local_seq,
+            remote_seq: remote_head.head_seq,
+        },
+    }
+}
+
+/// Pushes local entries for an open `Session` to its pinned Hub v2 origin and verifies remote parity.
+///
+/// # Errors
+/// Returns an error message if unlinked, hub origin mismatches pin, hub is ahead/diverged, or upload fails.
+pub fn sync_catalog_to_hub(
+    session: &Session,
+    trust: &TrustStore,
+    identity: &Identity,
+    hub_origin_override: Option<&str>,
+) -> Result<u64, String> {
+    let mut pin = trust
+        .load_hub_pin(&session.state().genesis_hash)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "catalog is not linked to any hub; run `envs hub link` first".to_owned())?;
+    if let Some(ov) = hub_origin_override {
+        let parsed = parse_hub_origin(ov)?;
+        if parsed.canonical_origin != pin.hub_origin {
+            return Err(format!(
+                "--hub-origin `{}` does not match linked hub `{}`",
+                parsed.canonical_origin, pin.hub_origin
+            ));
         }
-        let _ = writeln!(out, "already in sync at seq {local_seq}");
-        return ExitCode::SUCCESS;
     }
-    push_missing_entries(
-        &mut ctx,
-        remote_head.head_seq,
-        &remote_head.head_hash,
-        out,
-        err,
+    let client = HubClient::new(&pin.hub_origin)?;
+    let catalog_id = format_uuid(&session.state().catalog_id);
+    push_session_to_hub(
+        session,
+        trust,
+        &mut pin,
+        &client,
+        identity,
+        &catalog_id,
+        None,
     )
 }
 
-fn push_missing_entries(
-    ctx: &mut HubCtx,
-    remote_seq: u64,
-    remote_hash_hex: &str,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> ExitCode {
-    if ctx
-        .session
+#[allow(clippy::too_many_lines)]
+fn push_session_to_hub(
+    session: &Session,
+    trust: &TrustStore,
+    pin: &mut HubPinRecord,
+    client: &HubClient,
+    identity: &Identity,
+    catalog_id: &str,
+    out: Option<&mut dyn Write>,
+) -> Result<u64, String> {
+    let head_path = format!("/v2/catalogs/{catalog_id}/head");
+    let head_reply =
+        client.request_signed(identity, "GET", &head_path, "", Some(catalog_id), &[], &[])?;
+    if head_reply.status != 200 {
+        let (code, message, _) = head_reply.parse_error();
+        return Err(format!(
+            "hub error ({}, {code}): {message}",
+            head_reply.status
+        ));
+    }
+    let remote_head = serde_json::from_slice::<HeadRespView>(&head_reply.body)
+        .map_err(|_| "malformed /head response".to_owned())?;
+    let now_ms = now_utc_ms().map_err(|e| e.to_string())?;
+    verify_and_record_receipt(trust, pin, &remote_head.receipt, session.state(), now_ms)?;
+    check_head_matches_receipt(
+        remote_head.head_seq,
+        &remote_head.head_hash,
+        &remote_head.receipt,
+    )?;
+    *pin = trust
+        .load_hub_pin(&pin.genesis_hash)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "pinned hub record missing after advance".to_owned())?;
+
+    let local_seq = session.state().head_seq();
+    if remote_head.head_seq > local_seq {
+        return Err(format!(
+            "hub has newer entries (remote seq {} > local seq {local_seq}); run `envs hub pull` first",
+            remote_head.head_seq
+        ));
+    }
+    if remote_head.head_seq == local_seq {
+        if remote_head.head_hash != hex_lower(&session.state().head_hash()) {
+            return Err(format!(
+                "hub security error: head hash diverged at seq {local_seq}"
+            ));
+        }
+        if let Some(w) = out {
+            let _ = writeln!(w, "already in sync at seq {local_seq}");
+        }
+        return Ok(local_seq);
+    }
+
+    if session
         .state()
-        .hash_at(remote_seq)
+        .hash_at(remote_head.head_seq)
         .map(|h| hex_lower(&h))
         .as_deref()
-        != Some(remote_hash_hex)
+        != Some(&remote_head.head_hash)
     {
-        let _ = writeln!(
-            err,
-            "envs: local log diverged from hub at seq {remote_seq}; cannot fast-forward"
-        );
-        return ExitCode::FAILURE;
+        return Err(format!(
+            "local log diverged from hub at seq {}; cannot fast-forward",
+            remote_head.head_seq
+        ));
     }
-    let Ok(all_rows) = ctx.session.catalog().rows() else {
-        let _ = writeln!(err, "envs: failed reading local catalog entries");
-        return ExitCode::FAILURE;
-    };
+    let all_rows = session
+        .catalog()
+        .rows()
+        .map_err(|_| "failed reading local catalog entries".to_owned())?;
     let delta: Vec<LogRow> = all_rows
         .into_iter()
-        .filter(|r| r.seq > remote_seq)
+        .filter(|r| r.seq > remote_head.head_seq)
         .collect();
-    let payload = match build_append_payload(ctx, remote_seq, remote_hash_hex, &delta) {
-        Ok(p) => p,
-        Err(msg) => {
-            let _ = writeln!(err, "envs: {msg}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let entries_path = format!("/v2/catalogs/{}/entries", ctx.catalog_id);
-    let reply = match ctx.signed("POST", &entries_path, "", &payload) {
-        Ok(r) => r,
-        Err(msg) => {
-            let _ = writeln!(err, "envs: {msg}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let payload = build_append_payload_raw(
+        session,
+        remote_head.head_seq,
+        &remote_head.head_hash,
+        &delta,
+    )?;
+    let entries_path = format!("/v2/catalogs/{catalog_id}/entries");
+    let reply = client.request_signed(
+        identity,
+        "POST",
+        &entries_path,
+        "",
+        Some(catalog_id),
+        &payload,
+        &[],
+    )?;
     if reply.status != 200 {
-        if let (_, _, Some(conflict_receipt)) = reply.parse_error()
-            && let Err(msg) = ctx.verify_receipt(&conflict_receipt)
-        {
-            let _ = writeln!(err, "envs: {msg}");
-            return ExitCode::FAILURE;
+        if let (_, _, Some(conflict_receipt)) = reply.parse_error() {
+            let now_ms = now_utc_ms().map_err(|e| e.to_string())?;
+            verify_and_record_receipt(trust, pin, &conflict_receipt, session.state(), now_ms)?;
         }
-        return report_http_err(&reply, err);
+        let (code, message, _) = reply.parse_error();
+        return Err(format!("hub error ({}, {code}): {message}", reply.status));
     }
-    let Ok(resp) = serde_json::from_slice::<AppendRespView>(&reply.body) else {
-        let _ = writeln!(err, "envs: malformed append response from hub");
-        return ExitCode::FAILURE;
-    };
-    let expected_hash = hex_lower(&ctx.session.state().head_hash());
-    let expected_seq = ctx.session.state().head_seq();
-    if let Err(msg) = ctx
-        .verify_receipt(&resp.receipt)
-        .and_then(|()| check_head_matches_receipt(resp.head_seq, &resp.head_hash, &resp.receipt))
-    {
-        let _ = writeln!(err, "envs: {msg}");
-        return ExitCode::FAILURE;
-    }
+    let resp = serde_json::from_slice::<AppendRespView>(&reply.body)
+        .map_err(|_| "malformed append response from hub".to_owned())?;
+    let expected_hash = hex_lower(&session.state().head_hash());
+    let expected_seq = session.state().head_seq();
+    let now_ms = now_utc_ms().map_err(|e| e.to_string())?;
+    verify_and_record_receipt(trust, pin, &resp.receipt, session.state(), now_ms)?;
+    check_head_matches_receipt(resp.head_seq, &resp.head_hash, &resp.receipt)?;
     if resp.head_seq != expected_seq || resp.head_hash != expected_hash {
-        let _ = writeln!(
-            err,
-            "envs: hub security error: appended head ({}, {}) disagrees with local head ({expected_seq}, {expected_hash})",
+        return Err(format!(
+            "hub security error: appended head ({}, {}) disagrees with local head ({expected_seq}, {expected_hash})",
             resp.head_seq, resp.head_hash
-        );
-        return ExitCode::FAILURE;
+        ));
     }
-    let _ = writeln!(
-        out,
-        "pushed {} entries (head seq {})",
-        delta.len(),
-        resp.head_seq
-    );
-    ExitCode::SUCCESS
+    if let Some(w) = out {
+        let _ = writeln!(
+            w,
+            "pushed {} entries (head seq {})",
+            delta.len(),
+            resp.head_seq
+        );
+    }
+    Ok(resp.head_seq)
 }
 
-fn build_append_payload(
-    ctx: &HubCtx,
+fn build_append_payload_raw(
+    session: &Session,
     expected_head_seq: u64,
     expected_head_hash: &str,
     delta: &[LogRow],
@@ -728,8 +880,7 @@ fn build_append_payload(
         for op in entry.ops {
             if let Op::VersionPut { payload_hash, .. } = op
                 && !live_blobs.contains_key(&payload_hash)
-                && let Some(bytes) = ctx
-                    .session
+                && let Some(bytes) = session
                     .catalog()
                     .blob(&payload_hash)
                     .map_err(|e| e.to_string())?

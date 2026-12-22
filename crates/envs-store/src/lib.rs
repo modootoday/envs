@@ -23,6 +23,7 @@ pub use hub_trust::{HubPinRecord, HubReceiptState, PinnedHubKey};
 pub use keys::{Keys, Unlock};
 pub use ledger::{
     CatalogEntryRef, DriftEntry, DriftKind, DriftReport, PushLedger, PushLedgerEntry,
+    PushTargetSummary,
 };
 pub use read::{Secret, Selector};
 pub use replay::{CatalogState, replay};
