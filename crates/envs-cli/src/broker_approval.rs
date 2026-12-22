@@ -159,6 +159,7 @@ struct RotationSummaryReport {
     never_issued_keys: usize,
     missing_keys: usize,
     unknown_keys: usize,
+    unknown_issued_keys: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -1202,6 +1203,7 @@ pub fn run_rotation_status(
         never_issued_keys: 0,
         missing_keys: 0,
         unknown_keys: 0,
+        unknown_issued_keys: 0,
     };
     let mut policies = Vec::new();
     for pol in usage.policies {
@@ -1225,9 +1227,12 @@ pub fn run_rotation_status(
             } else if current_ver.is_none() {
                 summary.missing_keys += 1;
                 "missing_in_set"
-            } else if pol.last_allow_at.is_none() || issued_ver.is_none() {
+            } else if pol.last_allow_at.is_none() {
                 summary.never_issued_keys += 1;
                 "never_issued"
+            } else if issued_ver.is_none() {
+                summary.unknown_issued_keys += 1;
+                "unknown_issued_version"
             } else if issued_ver < current_ver {
                 summary.stale_keys += 1;
                 "stale"
@@ -1896,6 +1901,9 @@ mod tests {
         assert_eq!(rot_json["schema_version"], ROTATION_STATUS_SCHEMA);
         assert_eq!(rot_json["summary"]["stale_keys"], 1);
         assert_eq!(rot_json["summary"]["missing_keys"], 1);
+        assert_eq!(rot_json["summary"]["never_issued_keys"], 0);
+        assert_eq!(rot_json["summary"]["unknown_keys"], 0);
+        assert_eq!(rot_json["summary"]["unknown_issued_keys"], 0);
         assert_eq!(rot_json["policies"][0]["keys"][0]["status"], "stale");
         assert_eq!(rot_json["policies"][0]["keys"][0]["current_version"], 2);
         assert_eq!(rot_json["policies"][0]["keys"][0]["last_issued_version"], 1);
@@ -1903,6 +1911,321 @@ mod tests {
             rot_json["policies"][0]["keys"][1]["status"],
             "missing_in_set"
         );
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn rotation_status_distinguishes_never_issued_and_unknown_issued_version() {
+        let root = temp_root("rot_distinguish");
+        let cat_path = root.join("catalog.sqlite");
+        let state_dir = root.join("state");
+        let mut sdb = DirBuilder::new();
+        sdb.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            sdb.mode(0o700);
+        }
+        sdb.create(&state_dir).unwrap();
+
+        let owner = Identity::generate().unwrap();
+        let owner_path = root.join("owner.key");
+        let owner_file = envs_crypto::identity_file::encode_plain(&owner);
+        envs_crypto::identity_file::save(&owner_path, &owner_file, true).unwrap();
+
+        let trust = TrustStore::new(&state_dir.join("trust")).unwrap();
+        let mut session = Session::create(&cat_path, &owner, "root", trust).unwrap();
+        session.set_create(&owner, "scan-set", &[]).unwrap();
+        session.set_create(&owner, "promo-set", &[]).unwrap();
+        session.set_create(&owner, "unreadable-set", &[]).unwrap();
+        let set_scan_uuid = format_uuid(&session.state().set_by_name("scan-set").unwrap().id);
+        let set_promo_uuid = format_uuid(&session.state().set_by_name("promo-set").unwrap().id);
+        let set_unreadable_uuid =
+            format_uuid(&session.state().set_by_name("unreadable-set").unwrap().id);
+        session
+            .version_put(
+                &owner,
+                "scan-set",
+                "SCAN_KEY",
+                b"SYNTH_SCAN_VAL",
+                &PutOptions::default(),
+            )
+            .unwrap();
+        session
+            .version_put(
+                &owner,
+                "promo-set",
+                "PROMO_KEY",
+                b"SYNTH_PROMO_VAL",
+                &PutOptions::default(),
+            )
+            .unwrap();
+        session
+            .version_put(
+                &owner,
+                "promo-set",
+                "PROMO_EXTRA",
+                b"SYNTH_PROMO_EXTRA",
+                &PutOptions::default(),
+            )
+            .unwrap();
+        // Grant a separate writer identity without giving it access to `unreadable-set`.
+        let partial_admin = Identity::generate().unwrap();
+        let partial_admin_path = root.join("partial_owner.key");
+        let partial_file = envs_crypto::identity_file::encode_plain(&partial_admin);
+        envs_crypto::identity_file::save(&partial_admin_path, &partial_file, true).unwrap();
+        let partial_fp = session
+            .identity_add(
+                &owner,
+                &partial_admin.x25519_public(),
+                &partial_admin.ed25519_public(),
+                Role::Writer,
+                "partial-writer",
+            )
+            .unwrap();
+        session.set_grant(&owner, "scan-set", &partial_fp).unwrap();
+        session.set_grant(&owner, "promo-set", &partial_fp).unwrap();
+
+        let catalog_id = format_uuid(&session.state().catalog_id);
+        drop(session);
+
+        let scenario = Arc::new(Mutex::new(Value::Null));
+        let scenario_srv = Arc::clone(&scenario);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_ref = Arc::clone(&stop);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+
+        thread::spawn(move || {
+            while !stop_ref.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        loop {
+                            let mut h = String::new();
+                            if reader.read_line(&mut h).unwrap_or(0) == 0
+                                || h == "\r\n"
+                                || h == "\n"
+                            {
+                                break;
+                            }
+                        }
+                        let body_bytes =
+                            serde_json::to_vec(&*scenario_srv.lock().unwrap()).unwrap();
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body_bytes.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(&body_bytes);
+                    }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // 1. Exact Modoo Hub legacy case: 2 policies with last_allow_at present and last_secret_versions = null
+        *scenario.lock().unwrap() = json!({
+            "catalog_id": catalog_id,
+            "generated_at": "2026-12-22T09:00:00Z",
+            "unused_since": "2026-11-22T09:00:00Z",
+            "summary": {
+                "total_policies": 2,
+                "active_used_policies": 2,
+                "unused_policies": 0,
+                "never_issued_policies": 0,
+                "total_allow_exchanges": 9,
+                "total_denied_exchanges": 0
+            },
+            "policies": [
+                {
+                    "policy_id": "01950000-0000-7000-8000-000000000101",
+                    "binding_id": "ev08-scanner",
+                    "policy_key": format!("{catalog_id}:92999679:1001:ev08-scanner:scan-set"),
+                    "policy_version": 1,
+                    "set_id": set_scan_uuid,
+                    "set_name": "scan-set",
+                    "repository_owner_id": "92999679",
+                    "repository_id": "1001",
+                    "job_workflow_ref": "modootoday/x.ws.github/.github/workflows/scan.yml@refs/heads/main",
+                    "allowed_keys": ["SCAN_KEY"],
+                    "allow_count": 8,
+                    "deny_count": 0,
+                    "expired_count": 0,
+                    "revoked_count": 0,
+                    "last_allow_at": "2026-12-22T02:00:00Z",
+                    "last_allow_run_id": "50965955613",
+                    "last_allow_policy_version": 1,
+                    "last_catalog_head_seq": null,
+                    "last_secret_versions": null,
+                    "unused": false
+                },
+                {
+                    "policy_id": "01950000-0000-7000-8000-000000000102",
+                    "binding_id": "ev08-promotion",
+                    "policy_key": format!("{catalog_id}:92999679:1002:ev08-promotion:promo-set"),
+                    "policy_version": 1,
+                    "set_id": set_promo_uuid,
+                    "set_name": "promo-set",
+                    "repository_owner_id": "92999679",
+                    "repository_id": "1002",
+                    "job_workflow_ref": "modootoday/x.module.promotion/.github/workflows/promo.yml@refs/heads/main",
+                    "allowed_keys": ["PROMO_KEY"],
+                    "allow_count": 1,
+                    "deny_count": 0,
+                    "expired_count": 0,
+                    "revoked_count": 0,
+                    "last_allow_at": "2026-12-22T01:30:00Z",
+                    "last_allow_run_id": "50957966026",
+                    "last_allow_policy_version": 1,
+                    "last_catalog_head_seq": null,
+                    "last_secret_versions": null,
+                    "unused": false
+                }
+            ],
+            "by_repository": []
+        });
+
+        let env = Env {
+            kek: crate::args::Kek::Unset,
+            terminal: None,
+            state_dir: crate::state::StateDir::Found(state_dir.clone()),
+            keychain: None,
+            catalog: Some(cat_path.display().to_string()),
+            identity: Some(partial_admin_path.display().to_string()),
+            hub_bearer_token: crate::args::BearerTokenEnv::Unset,
+            actions_id_token_request_url: None,
+            actions_id_token_request_token: crate::args::BearerTokenEnv::Unset,
+            broker_origin: Some(origin),
+        };
+        let (code, legacy_out, legacy_err) =
+            run_cli(&env, &["broker", "rotation-status", "--json"]);
+        assert_eq!(code, ExitCode::SUCCESS, "stderr={legacy_err}");
+        let legacy_j: Value = serde_json::from_str(&legacy_out).unwrap();
+        assert_eq!(legacy_j["schema_version"], ROTATION_STATUS_SCHEMA);
+        assert_eq!(legacy_j["summary"]["policies_checked"], 2);
+        assert_eq!(legacy_j["summary"]["unknown_issued_keys"], 2);
+        assert_eq!(legacy_j["summary"]["never_issued_keys"], 0);
+        assert_eq!(legacy_j["summary"]["unknown_keys"], 0);
+        assert_eq!(
+            legacy_j["policies"][0]["keys"][0]["status"],
+            "unknown_issued_version"
+        );
+        assert_eq!(
+            legacy_j["policies"][0]["keys"][0]["last_issued_version"],
+            Value::Null
+        );
+        assert_eq!(
+            legacy_j["policies"][1]["keys"][0]["status"],
+            "unknown_issued_version"
+        );
+
+        // 2. Mixed: never_issued vs subset-omitted unknown_issued_version vs unknown_current_version
+        *scenario.lock().unwrap() = json!({
+            "catalog_id": catalog_id,
+            "generated_at": "2026-12-22T09:00:00Z",
+            "unused_since": "2026-11-22T09:00:00Z",
+            "summary": {
+                "total_policies": 3,
+                "active_used_policies": 1,
+                "unused_policies": 2,
+                "never_issued_policies": 2,
+                "total_allow_exchanges": 1,
+                "total_denied_exchanges": 0
+            },
+            "policies": [
+                {
+                    "policy_id": "01950000-0000-7000-8000-000000000201",
+                    "binding_id": "never-pol",
+                    "policy_key": format!("{catalog_id}:92999679:1003:never-pol:scan-set"),
+                    "policy_version": 1,
+                    "set_id": set_scan_uuid,
+                    "set_name": "scan-set",
+                    "repository_owner_id": "92999679",
+                    "repository_id": "1003",
+                    "job_workflow_ref": "modootoday/a/.github/workflows/ci.yml@refs/heads/main",
+                    "allowed_keys": ["SCAN_KEY"],
+                    "allow_count": 0,
+                    "deny_count": 0,
+                    "expired_count": 0,
+                    "revoked_count": 0,
+                    "last_allow_at": null,
+                    "last_allow_run_id": null,
+                    "last_allow_policy_version": null,
+                    "last_catalog_head_seq": null,
+                    "last_secret_versions": null,
+                    "unused": true
+                },
+                {
+                    "policy_id": "01950000-0000-7000-8000-000000000202",
+                    "binding_id": "subset-pol",
+                    "policy_key": format!("{catalog_id}:92999679:1004:subset-pol:promo-set"),
+                    "policy_version": 1,
+                    "set_id": set_promo_uuid,
+                    "set_name": "promo-set",
+                    "repository_owner_id": "92999679",
+                    "repository_id": "1004",
+                    "job_workflow_ref": "modootoday/b/.github/workflows/ci.yml@refs/heads/main",
+                    "allowed_keys": ["PROMO_KEY", "PROMO_EXTRA"],
+                    "allow_count": 1,
+                    "deny_count": 0,
+                    "expired_count": 0,
+                    "revoked_count": 0,
+                    "last_allow_at": "2026-12-22T08:00:00Z",
+                    "last_allow_run_id": "50970000000",
+                    "last_allow_policy_version": 1,
+                    "last_catalog_head_seq": 10,
+                    "last_secret_versions": { "PROMO_KEY": 1 },
+                    "unused": false
+                },
+                {
+                    "policy_id": "01950000-0000-7000-8000-000000000203",
+                    "binding_id": "unreadable-pol",
+                    "policy_key": format!("{catalog_id}:92999679:1005:unreadable-pol:unreadable-set"),
+                    "policy_version": 1,
+                    "set_id": set_unreadable_uuid,
+                    "set_name": "unreadable-set",
+                    "repository_owner_id": "92999679",
+                    "repository_id": "1005",
+                    "job_workflow_ref": "modootoday/c/.github/workflows/ci.yml@refs/heads/main",
+                    "allowed_keys": ["HIDDEN_KEY"],
+                    "allow_count": 0,
+                    "deny_count": 0,
+                    "expired_count": 0,
+                    "revoked_count": 0,
+                    "last_allow_at": null,
+                    "last_allow_run_id": null,
+                    "last_allow_policy_version": null,
+                    "last_catalog_head_seq": null,
+                    "last_secret_versions": null,
+                    "unused": true
+                }
+            ],
+            "by_repository": []
+        });
+
+        let (code, mixed_out, mixed_err) = run_cli(&env, &["broker", "rotation-status", "--json"]);
+        assert_eq!(code, ExitCode::SUCCESS, "stderr={mixed_err}");
+        let mixed_j: Value = serde_json::from_str(&mixed_out).unwrap();
+        assert_eq!(mixed_j["summary"]["policies_checked"], 3);
+        assert_eq!(mixed_j["summary"]["up_to_date_keys"], 1);
+        assert_eq!(mixed_j["summary"]["never_issued_keys"], 1);
+        assert_eq!(mixed_j["summary"]["unknown_issued_keys"], 1);
+        assert_eq!(mixed_j["summary"]["unknown_keys"], 1);
+        assert_eq!(mixed_j["summary"]["missing_keys"], 0);
+        assert_eq!(mixed_j["summary"]["stale_keys"], 0);
 
         stop.store(true, Ordering::Relaxed);
         let _ = fs::remove_dir_all(&root);

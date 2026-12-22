@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "envs-cli"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "base64",
  "envs-core",
@@ -639,11 +639,11 @@ dependencies = [
 
 [[package]]
 name = "envs-core"
-version = "1.4.0"
+version = "1.4.1"
 
 [[package]]
 name = "envs-crypto"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "envs-ingest"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "envs-core",
  "zeroize",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "envs-lua"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "base64",
  "dryoc",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "envs-server"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "base64",
  "envs-core",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "envs-store"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "aes-gcm",
  "curve25519-dalek",
@@ -728,7 +728,7 @@ dependencies = [
 
 [[package]]
 name = "envs-wasm"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "envs-core",
  "envs-crypto",
