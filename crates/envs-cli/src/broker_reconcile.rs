@@ -1102,13 +1102,18 @@ fn fetch_broker_snapshot(ctx: &ReconcileCtx) -> Result<BrokerSnapshot, String> {
         &ctx.catalog_id,
         &[],
     )?;
+    if prep_reply.status != 200 {
+        let (code, msg, _) = prep_reply.parse_error();
+        return Err(format!(
+            "broker /prepared-readers error ({}, {code}): {msg}",
+            prep_reply.status
+        ));
+    }
+    let prep_list: RemotePreparedListView = serde_json::from_slice(&prep_reply.body)
+        .map_err(|_| "malformed /prepared-readers response JSON".to_owned())?;
     let mut prepared_by_id = BTreeMap::new();
-    if prep_reply.status == 200
-        && let Ok(prep_list) = serde_json::from_slice::<RemotePreparedListView>(&prep_reply.body)
-    {
-        for p in prep_list.prepared_readers {
-            prepared_by_id.insert(p.policy_id.clone(), p);
-        }
+    for p in prep_list.prepared_readers {
+        prepared_by_id.insert(p.policy_id.clone(), p);
     }
 
     let mut policies_by_key = BTreeMap::new();
@@ -1156,11 +1161,12 @@ fn hub_grant_state_for_reader(
         return ("orphan".to_owned(), "unknown".to_owned());
     }
     let hub_state = match hub_check {
-        HubSyncCheck::InSync { .. } | HubSyncCheck::Behind { .. } => "synced",
+        HubSyncCheck::InSync { .. } => "synced",
         HubSyncCheck::PendingPush { .. } => "pending_push",
-        HubSyncCheck::Diverged { .. } | HubSyncCheck::Unlinked | HubSyncCheck::Unknown { .. } => {
-            "unknown"
-        }
+        HubSyncCheck::Behind { .. }
+        | HubSyncCheck::Diverged { .. }
+        | HubSyncCheck::Unlinked
+        | HubSyncCheck::Unknown { .. } => "unknown",
     };
     ("granted".to_owned(), hub_state.to_owned())
 }
@@ -1545,6 +1551,7 @@ fn execute_item(
                     &prev.policy_id,
                     prev.expected_policy_version,
                     prev.reader_fingerprint.as_deref(),
+                    &prev.request_hash,
                 ) {
                     CommitProbe::Committed { .. } => {
                         let _ = journal.entries.remove(&target.policy_key);
@@ -1575,8 +1582,22 @@ fn execute_item(
                     CommitProbe::Absent => {
                         if let Some(ref old_fp) = prev.reader_fingerprint
                             && prev.created_in_this_request
+                            && compensate_local_reader(ctx, old_fp, &prev.set_name).is_err()
                         {
-                            let _ = compensate_local_reader(ctx, old_fp, &prev.set_name);
+                            return ReportItem {
+                                policy_key: target.policy_key.clone(),
+                                policy_id: Some(prev.policy_id),
+                                action: planned.action,
+                                expected_policy_version: target.expected_policy_version,
+                                actual_policy_version: planned.actual_policy_version,
+                                changed_fields: planned.changed_fields,
+                                broker_state: "absent".to_owned(),
+                                local_reader_state: "orphan".to_owned(),
+                                hub_grant_state: "pending_push".to_owned(),
+                                result: "compensation_failed".to_owned(),
+                                error_code: Some("compensation_failed".to_owned()),
+                                retryable: true,
+                            };
                         }
                         let policy_uuid = planned
                             .policy_id
@@ -1625,6 +1646,7 @@ fn execute_item(
             &policy_id,
             target.expected_policy_version,
             prev.reader_fingerprint.as_deref(),
+            &req_hash,
         ) {
             CommitProbe::Committed {
                 policy_version,
@@ -2038,6 +2060,7 @@ fn execute_item(
                 &policy_id,
                 target.expected_policy_version,
                 Some(&prep.reader_fingerprint),
+                &req_hash,
             ) {
                 CommitProbe::Committed { policy_version, .. } => finalize_committed_add_or_update(
                     ctx,
@@ -2132,6 +2155,7 @@ fn execute_item(
                 &policy_id,
                 target.expected_policy_version,
                 Some(&prep.reader_fingerprint),
+                &req_hash,
             ) {
                 CommitProbe::Committed { policy_version, .. } => finalize_committed_add_or_update(
                     ctx,
@@ -2323,9 +2347,16 @@ fn execute_revoke(
         Ok(r) if (200..300).contains(&r.status) => true,
         Ok(r) if (400..500).contains(&r.status) => {
             let (code, _, _) = r.parse_error();
-            let _ = journal.entries.remove(&target.policy_key);
-            let _ = save_journal(&ctx.journal_path, journal);
+            if code != "idempotency_conflict" {
+                let _ = journal.entries.remove(&target.policy_key);
+                let _ = save_journal(&ctx.journal_path, journal);
+            }
             return ReportItem {
+                broker_state: if code == "idempotency_conflict" {
+                    "unknown".to_owned()
+                } else {
+                    planned.broker_state
+                },
                 result: if matches!(
                     code.as_str(),
                     "version_conflict" | "idempotency_conflict" | "policy_tombstoned"
@@ -2339,7 +2370,7 @@ fn execute_revoke(
                 ..planned
             };
         }
-        Ok(_) | Err(_) => match probe_delete_status(ctx, &commit_req_id, &policy_id) {
+        Ok(_) | Err(_) => match probe_delete_status(ctx, &commit_req_id, &policy_id, &req_hash) {
             DeleteProbe::Revoked => true,
             DeleteProbe::StillActive => {
                 return ReportItem {
@@ -2350,13 +2381,13 @@ fn execute_revoke(
                 };
             }
             DeleteProbe::Uncertain => {
-                return uncertain_item(target, Some(policy_id), planned, "broker_commit_uncertain");
+                return uncertain_item(target, Some(policy_id), planned, "broker_revoke_uncertain");
             }
         },
     };
 
     if !revoked_confirmed {
-        return uncertain_item(target, Some(policy_id), planned, "broker_commit_uncertain");
+        return uncertain_item(target, Some(policy_id), planned, "broker_revoke_uncertain");
     }
 
     let mut local_revoked = true;
@@ -2517,6 +2548,7 @@ fn probe_commit_status(
     policy_id: &str,
     expected_policy_version: u64,
     expected_reader_fp: Option<&str>,
+    expected_request_hash: &str,
 ) -> CommitProbe {
     let req_path = format!(
         "/v1/catalogs/{}/requests/{client_request_id}",
@@ -2538,11 +2570,16 @@ fn probe_commit_status(
     let Ok(req_view) = serde_json::from_slice::<RequestLookupView>(&req_reply.body) else {
         return CommitProbe::Uncertain;
     };
-    if req_view.found && req_view.status.as_deref() == Some("committed") {
-        return CommitProbe::Committed {
-            policy_version: req_view.policy_version,
-            reader_fingerprint: req_view.reader_fingerprint,
-        };
+    if req_view.found {
+        if req_view.request_hash.as_deref() != Some(expected_request_hash) {
+            return CommitProbe::Uncertain;
+        }
+        if req_view.status.as_deref() == Some("committed") {
+            return CommitProbe::Committed {
+                policy_version: req_view.policy_version,
+                reader_fingerprint: req_view.reader_fingerprint,
+            };
+        }
     }
 
     let pol_path = format!("/v1/catalogs/{}/policies/{policy_id}", ctx.catalog_id);
@@ -2595,6 +2632,7 @@ fn probe_delete_status(
     ctx: &ReconcileCtx,
     client_request_id: &str,
     policy_id: &str,
+    expected_request_hash: &str,
 ) -> DeleteProbe {
     let req_path = format!(
         "/v1/catalogs/{}/requests/{client_request_id}",
@@ -2610,12 +2648,19 @@ fn probe_delete_status(
     ) else {
         return DeleteProbe::Uncertain;
     };
-    if req_reply.status == 200
-        && let Ok(rv) = serde_json::from_slice::<RequestLookupView>(&req_reply.body)
-        && rv.found
-        && rv.status.as_deref() == Some("revoked")
-    {
-        return DeleteProbe::Revoked;
+    if req_reply.status != 200 {
+        return DeleteProbe::Uncertain;
+    }
+    let Ok(rv) = serde_json::from_slice::<RequestLookupView>(&req_reply.body) else {
+        return DeleteProbe::Uncertain;
+    };
+    if rv.found {
+        if rv.request_hash.as_deref() != Some(expected_request_hash) {
+            return DeleteProbe::Uncertain;
+        }
+        if rv.status.as_deref() == Some("revoked") {
+            return DeleteProbe::Revoked;
+        }
     }
     let pol_path = format!("/v1/catalogs/{}/policies/{policy_id}", ctx.catalog_id);
     let Ok(pol_reply) = ctx.client.request_signed(
@@ -2859,8 +2904,14 @@ fn run_3way_doctor(
         _ => "unknown",
     };
     for o in &mut undeclared_orphans {
-        if o.result == "compensated" && hub_synced_fix {
-            "absent".clone_into(&mut o.hub_grant_state);
+        if o.result == "compensated" {
+            if hub_synced_fix {
+                "absent".clone_into(&mut o.hub_grant_state);
+            } else {
+                "compensation_failed".clone_into(&mut o.result);
+                o.error_code = Some("hub_push_failed".to_owned());
+                o.retryable = true;
+            }
         } else if o.result == "conflict" {
             hub_state_label.clone_into(&mut o.hub_grant_state);
         }
@@ -2962,7 +3013,11 @@ fn summarize_items(
             .count();
         s.failed += orphans
             .iter()
-            .filter(|o| o.result == "compensation_failed")
+            .filter(|o| matches!(o.result.as_str(), "failed" | "compensation_failed"))
+            .count();
+        s.unsynced_policies += orphans
+            .iter()
+            .filter(|o| o.hub_grant_state == "pending_push")
             .count();
     }
     s
@@ -3108,9 +3163,7 @@ mod tests {
     use url::form_urlencoded;
     use zeroize::Zeroizing;
 
-    use super::{
-        ReconcileJournal, compute_prepare_request_hash, read_and_validate_manifest, save_journal,
-    };
+    use super::{ReconcileJournal, read_and_validate_manifest, save_journal};
     use crate::args::{self, Env};
     use crate::hub_client::format_uuid;
     use crate::state::StateDir;
@@ -3139,10 +3192,12 @@ mod tests {
     struct MockServerState {
         hub_entries: Vec<(u64, Hash)>,
         fail_hub_append: bool,
+        fail_next_prepared_readers: bool,
         fail_next_prepare_transport: bool,
         drop_prepare_response_after_commit: bool,
         fail_next_put_transport: bool,
         drop_put_response_after_commit: bool,
+        fail_next_delete_transport: bool,
         fail_next_request_lookup: bool,
         force_409_idempotency_conflict: bool,
         prepared: BTreeMap<String, Value>,
@@ -3280,6 +3335,15 @@ mod tests {
                         .unwrap();
                         write_http_resp(&mut stream, 200, &resp);
                     } else if method == "GET" && path == format!("{base}/prepared-readers") {
+                        if st.fail_next_prepared_readers {
+                            st.fail_next_prepared_readers = false;
+                            write_http_resp(
+                                &mut stream,
+                                503,
+                                b"{\"error\":\"unavailable\",\"message\":\"prepared-readers down\"}",
+                            );
+                            continue;
+                        }
                         let list: Vec<Value> = st.prepared.values().cloned().collect();
                         let resp =
                             serde_json::to_vec(&json!({ "prepared_readers": list })).unwrap();
@@ -3489,6 +3553,24 @@ mod tests {
                             }
                             write_http_resp(&mut stream, 200, &serde_json::to_vec(&pol).unwrap());
                         } else if method == "DELETE" {
+                            if st.force_409_idempotency_conflict {
+                                st.force_409_idempotency_conflict = false;
+                                write_http_resp(
+                                    &mut stream,
+                                    409,
+                                    b"{\"error\":\"idempotency_conflict\",\"message\":\"conflict\"}",
+                                );
+                                continue;
+                            }
+                            if st.fail_next_delete_transport {
+                                st.fail_next_delete_transport = false;
+                                write_http_resp(
+                                    &mut stream,
+                                    502,
+                                    b"{\"error\":\"bad_gateway\",\"message\":\"lost delete\"}",
+                                );
+                                continue;
+                            }
                             st.delete_calls += 1;
                             let params: BTreeMap<String, String> =
                                 form_urlencoded::parse(query.as_bytes())
@@ -4084,14 +4166,125 @@ mod tests {
         assert_eq!(rev_json["items"][0]["local_reader_state"], "absent");
         assert_eq!(rev_json["items"][0]["hub_grant_state"], "absent");
 
-        // Journal 409 idempotency_conflict test directly
+        // 11. Additional hardening coverage:
+        // (a) /prepared-readers failure fails closed on doctor --fix-orphans without touching Readers
+        {
+            let mut st = srv_state.lock().unwrap();
+            st.fail_next_prepared_readers = true;
+        }
+        let (code, _, prep_err) = run_cli(
+            &env,
+            &[&["broker", "doctor", "--fix-orphans"], &common_flags[..]].concat(),
+        );
+        assert_eq!(
+            code,
+            ExitCode::FAILURE,
+            "expected fail-closed on /prepared-readers outage: {prep_err}"
+        );
+
+        // (b) 409 idempotency_conflict on PUT preserves journal entry & exits 1
+        fs::write(
+            &manifest_path,
+            serde_json::to_vec(&make_manifest("present", 0, &["SYNTH_K1"])).unwrap(),
+        )
+        .unwrap();
+        {
+            let mut st = srv_state.lock().unwrap();
+            st.force_409_idempotency_conflict = true;
+        }
+        let (code, c409_out, _) = run_cli(
+            &env,
+            &[&["broker", "policy", "apply"], &common_flags[..]].concat(),
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let c409_json: Value = serde_json::from_str(&c409_out).unwrap();
+        assert_eq!(c409_json["items"][0]["result"], "conflict");
+        assert_eq!(c409_json["items"][0]["error_code"], "idempotency_conflict");
         let journal_file = state_dir
             .join("broker-reconcile")
             .join(format!("{catalog_id}.json"));
-        let fake_hash =
-            compute_prepare_request_hash(&catalog_id, "01950000-0000-7000-8000-000000000888", "k");
-        let _ = fake_hash;
-        save_journal(&journal_file, &ReconcileJournal::default()).unwrap();
+        let j_raw = fs::read_to_string(&journal_file).unwrap();
+        assert!(
+            j_raw.contains("ci-alpha-run"),
+            "409 must retain journal: {j_raw}"
+        );
+
+        // (c) Re-create v1 then test revoke transport + lookup outage -> broker_revoke_uncertain,
+        //     and doctor --fix-orphans failing hub append -> compensation_failed + exit 1
+        let key_re = format!("{catalog_id}:92999679:1495618857:ci-alpha-run:ci-alpha");
+        let mut cur_j: ReconcileJournal = serde_json::from_str(&j_raw).unwrap();
+        cur_j.entries.remove(&key_re);
+        save_journal(&journal_file, &cur_j).unwrap();
+        let (code, readd_out, readd_err) = run_cli(
+            &env,
+            &[&["broker", "policy", "apply"], &common_flags[..]].concat(),
+        );
+        assert_eq!(
+            code,
+            ExitCode::SUCCESS,
+            "stderr={readd_err} stdout={readd_out}"
+        );
+
+        fs::write(
+            &manifest_path,
+            serde_json::to_vec(&make_manifest("absent", 1, &["SYNTH_K1"])).unwrap(),
+        )
+        .unwrap();
+        {
+            let mut st = srv_state.lock().unwrap();
+            st.fail_next_delete_transport = true;
+            st.fail_next_request_lookup = true;
+        }
+        let (code, rev_unc_out, _) = run_cli(
+            &env,
+            &[&["broker", "policy", "apply"], &common_flags[..]].concat(),
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let rev_unc_json: Value = serde_json::from_str(&rev_unc_out).unwrap();
+        assert_eq!(rev_unc_json["items"][0]["result"], "uncertain");
+        assert_eq!(
+            rev_unc_json["items"][0]["error_code"],
+            "broker_revoke_uncertain"
+        );
+
+        // Orphan + hub outage during --fix-orphans -> compensation_failed + exit 1
+        let (code, _, _) = run_cli(
+            &env,
+            &[&["broker", "policy", "apply"], &common_flags[..]].concat(),
+        );
+        assert_eq!(code, ExitCode::SUCCESS);
+        let trust4 = TrustStore::new(&state_dir.join("trust")).unwrap();
+        let mut s_orf2 = Session::open(&cat_path, trust4, None).unwrap();
+        let orf2 = Identity::generate().unwrap();
+        let orf2_fp = s_orf2
+            .identity_add(
+                &owner,
+                &orf2.x25519_public(),
+                &orf2.ed25519_public(),
+                Role::Reader,
+                "envs-broker:01950000-0000-7000-8000-000000000777",
+            )
+            .unwrap();
+        s_orf2.set_grant(&owner, "ci-alpha", &orf2_fp).unwrap();
+        drop(s_orf2);
+        {
+            let mut st = srv_state.lock().unwrap();
+            st.fail_hub_append = true;
+        }
+        let (code, fix_fail_out, _) = run_cli(
+            &env,
+            &[&["broker", "doctor", "--fix-orphans"], &common_flags[..]].concat(),
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let fix_fail_json: Value = serde_json::from_str(&fix_fail_out).unwrap();
+        assert_eq!(
+            fix_fail_json["undeclared_orphans"][0]["result"],
+            "compensation_failed"
+        );
+        assert_eq!(
+            fix_fail_json["undeclared_orphans"][0]["error_code"],
+            "hub_push_failed"
+        );
 
         stop.store(true, Ordering::Relaxed);
         let _ = Zeroizing::new(sentinel.to_owned());
