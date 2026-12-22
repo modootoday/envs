@@ -6,6 +6,11 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.3.0] - 2026-12-22
+
+- **Declarative Broker Policy Reconcile & 3-Way Doctor (`envs-cli`)**: Added `envs broker policy plan --file <manifest>` (strictly read-only JSON & zero-dependency TOML manifests, deterministic `plan_hash`), `envs broker policy apply --file <manifest> [--plan-hash <sha256:...>]` (ordered commit pipeline with idempotency journal, post-`prepare` lookup recovery, strict fail-closed uncertain halts `broker_prepare_uncertain`/`broker_commit_uncertain`/`broker_revoke_uncertain` with zero auto-revoke, `409 idempotency_conflict` journal retention, CAS `expected_policy_version`, colon-free `binding_id`/`set_name`, and selective Reader compensation), and `envs broker doctor [--file <manifest>] [--fix-orphans]` (1:1 `items[]` parity with top-level `undeclared_orphans[]` isolation and fail-closed Hub sync verification).
+- **Secret-Free Catalog Inspection (`envs-cli`, `envs-store`)**: Added `envs catalog inspect [--set <name>] [--json]` (`envs.catalog.inspect.v1`), `PushLedger::summarize_targets`, and `docs/protocol/broker-v1.md` §7 (`broker-v1.1`).
+
 ## [1.2.0] - 2026-12-21
 
 - **Official GitHub Actions OIDC Workload Broker CLI (`envs-cli`)**: Added `envs run --oidc github --catalog <uuid> --policy <uuid> --set <set> [--broker <url>] [--key <name>]... -- <cmd>` (stateless ephemeral X25519 challenge/exchange, Mode 2 HPKE capsule decryption, child-only secret injection stripping OIDC minting credentials and long-lived secret env vars, and exact child exit-code propagation) plus owner control-plane commands `envs broker <opt-in|policy|run|audit>` (`docs/protocol/broker-v1.md`).
