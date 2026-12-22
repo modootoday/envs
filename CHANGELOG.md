@@ -6,6 +6,10 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.4.1] - 2026-12-22
+
+- **Rotation Status Legacy/Subset Evidence Distinction (`envs-cli`)**: Distinguished `never_issued` (`last_allow_at == null`) from `unknown_issued_version` (`last_allow_at != null` without per-key version evidence in `last_secret_versions`, e.g. pre-`broker-v1.2` exchanges or `--key` subset runs) in `envs broker rotation-status` (`envs.broker.rotation-status.v1`), keeping `summary.unknown_keys` scoped strictly to `unknown_current_version` and adding explicit `summary.unknown_issued_keys` (`0` preserved).
+
 ## [1.4.0] - 2026-12-22
 
 - **Non-Destructive Legacy Policy Adoption (`envs-cli`)**: Added `envs broker policy adopt --file <manifest> (--policy-id <uuid> --binding-id <id> [--set <set>] | --adopt <binding_id>[:<set>]=<policy_uuid>...) [--dry-run] [--json]` (`broker-v1.2`) to attach `binding_id` and `policy_key` to pre-manifest `v1` broker policies in place while preserving `policy_id`, `reader_fingerprint`, `policy_version`, and catalog audit continuity.
