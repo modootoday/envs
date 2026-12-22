@@ -180,7 +180,39 @@ hpke_info = ctx(
   `envs run --oidc github --catalog <uuid> --policy <uuid> --set <set> [--broker <url>] [--key <name>]... -- <command> [args...]`
 - Management (`<domain> <noun> <verb>`):
   - `envs broker opt-in <status|enable --acknowledge-mode2|disable> ...`
-  - `envs broker policy <list|create|show|revoke> ...`
+  - `envs broker policy <list|create|show|revoke|plan|apply> ...`
+  - `envs broker doctor [--file <manifest>] [--fix-orphans] ...`
   - `envs broker run revoke <run_id> [--attempt <n>] ...`
   - `envs broker audit [--limit <n>] ...`
-- Compatibility: All `v1.0.0` and `v1.1.0` commands (`envs run --set <set>`, `envs hub *`, `mcp.envs.build`) remain 100% unchanged. Legacy `.env.d/` local mounts are unaffected and strictly preserved.
+  - `envs catalog inspect [--set <name>] [--json] ...`
+- Compatibility: All `v1.0.0`, `v1.1.0`, and `v1.2.0` commands (`envs run --set <set>`, `envs hub *`, `mcp.envs.build`) remain 100% unchanged. Legacy `.env.d/` local mounts are unaffected and strictly preserved.
+
+---
+
+## 7. `broker-v1.1` Declarative Reconciliation, Idempotency & 3-Way Doctor (`envs v1.3.0`)
+
+Extends `broker-v1` backward-compatibly (`adr:envs/20261221231637`):
+
+1. **Manifest (`envs.broker.policy-manifest.v1`, JSON/TOML)**:
+   - Root: `{ schema_version, catalog_id, policies[] }`.
+   - Item: `{ binding_id, state ("present"|"absent"), expected_policy_version, owner_id, repo_id, workflow_ref, job_workflow_ref, git_ref, event_name, environment?, runner_environment, set_name, allowed_keys[] }`.
+   - Normalized `policy_key = "{catalog_id}:{owner_id}:{repo_id}:{binding_id}:{set_name}"` (`binding_id` matches `^[a-z0-9][a-z0-9._-]{0,127}$` — colons forbidden so key splitting is bijective).
+   - Strict pre-write validation rejects unknown fields, PR events, `*` wildcards, unpinned reusable workflows (`job_workflow_ref != workflow_ref` MUST end in `@<40-hex-sha>`), empty/duplicate `allowed_keys`, non-positive `owner_id`/`repo_id`, and duplicate `policy_key`.
+   - Omission never deletes; revocation requires explicit `state: "absent"` matching `expected_policy_version`.
+
+2. **Wire Extensions (`broker-v1-req` Owner Signed)**:
+   - `POST /v1/catalogs/{id}/policies/prepare`: accepts `{ policy_id, policy_key, client_request_id, request_hash }`, deduplicating retries in DO SQLite `policy_requests` (`409 idempotency_conflict` on hash mismatch).
+   - `PUT /v1/catalogs/{id}/policies/{policy_id}`: accepts `binding_id`, `policy_key`, `client_request_id`, `request_hash`; enforces `UNIQUE(catalog_id, policy_key)` (`409 policy_key_conflict`) and `policy_requests` idempotency.
+   - `DELETE /v1/catalogs/{id}/policies/{policy_id}?expected_policy_version=<n>&client_request_id=<id>&request_hash=<hash>`: enforces CAS on revoke and idempotent `policy_requests` replay.
+   - `GET /v1/catalogs/{id}/requests/{client_request_id}`: returns `{ found: true, status, policy_id, policy_key, policy_version, reader_fingerprint, request_hash, updated_at }` or `{ found: false }`.
+   - `GET /v1/catalogs/{id}/prepared-readers`: lists non-secret prepared reader metadata.
+   - `GET /v1/catalogs/{id}/policies?include_tombstones=1`: appends `tombstones[]` for 3-way reconciliation.
+
+3. **Ordered Commit & Uncertain-Response Halt**:
+   - `add` sequence: pre-validate -> `prepare` -> local `identity_add`+`set_grant` -> `hub push` + remote verification -> `PUT /policies/{id}`.
+   - On response loss (`prepare`, `PUT`, or `DELETE`), CLI queries `GET /requests/{id}` (and `GET /policies/{id}`). If status remains unconfirmed (`unknown`), CLI halts immediately with **0 re-issuance and 0 auto-revocation** (`broker_state: "unknown"`, `result: "uncertain"`, `retryable: true`). Compensation revokes ONLY the newly created Reader of that request after positive non-commit or pre-commit failure confirmation.
+
+4. **JSON Envelopes & Exit Codes**:
+   - `envs broker policy plan|apply` and `envs broker doctor`: `schema_version` (`envs.broker.{plan,apply,doctor}.v1`), `catalog_id`, `catalog_head_seq`, `plan_hash`, `summary`, `items[]`, and (for `doctor`) `undeclared_orphans[]`.
+   - `envs catalog inspect --json`: `envs.catalog.inspect.v1` non-secret metadata only.
+   - Exit codes: `0` (settled/clean), `1` (conflict/uncertain/failed/drift, emitting JSON), `2` (usage or manifest schema validation error).

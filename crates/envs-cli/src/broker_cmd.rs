@@ -16,6 +16,7 @@ use envs_store::Session;
 
 use crate::args::Env;
 use crate::broker_client::{BrokerClient, resolve_broker_origin};
+use crate::broker_reconcile;
 use crate::catalog::{
     CommonOpts, consume_common_flag, load_optional_profile, open_session, open_trust_store,
     report_store_error, resolve_catalog_path, unlock_resolved_identity,
@@ -28,6 +29,9 @@ Usage: envs broker opt-in <status|enable|disable> [--acknowledge-mode2] [--broke
        envs broker policy show <policy_id> [--broker <url>] [--json] [common]
        envs broker policy revoke <policy_id> [--broker <url>] [--json] [common]
        envs broker policy create --set <set> --repo-id <id> --owner-id <id> --job-workflow-ref <ref> --workflow-ref <ref> --git-ref <ref> --key <k>... [--expected-version <n>] [--environment <e>] [--event-name <ev>] [--runner-env <re>] [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker policy plan --file <manifest> [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker policy apply --file <manifest> [--plan-hash <sha256:...>] [--broker <url>] [--hub-origin <url>] [--json] [common]
+       envs broker doctor [--file <manifest>] [--fix-orphans] [--broker <url>] [--hub-origin <url>] [--json] [common]
        envs broker run revoke <run_id> [--attempt <n>] [--broker <url>] [--json] [common]
        envs broker audit [--limit <n>] [--broker <url>] [--json] [common]\n";
 
@@ -64,6 +68,7 @@ pub fn run(
         }
         "opt-in" => run_opt_in(&mut args, env, input, out, err),
         "policy" => run_policy(&mut args, env, input, out, err),
+        "doctor" => broker_reconcile::run_doctor(args, env, input, out, err),
         "run" => run_run(&mut args, env, input, out, err),
         "audit" => run_audit(&mut args, env, input, out, err),
         other => {
@@ -319,7 +324,7 @@ fn run_policy(
     let Some(verb) = args.next() else {
         let _ = writeln!(
             err,
-            "envs: expected `policy <list|show|revoke|create>`\n{BROKER_USAGE}"
+            "envs: expected `policy <list|show|revoke|create|plan|apply>`\n{BROKER_USAGE}"
         );
         return ExitCode::from(2);
     };
@@ -328,6 +333,8 @@ fn run_policy(
         "show" => run_policy_single(args, "GET", env, input, out, err),
         "revoke" => run_policy_single(args, "DELETE", env, input, out, err),
         "create" => run_policy_create(args, env, input, out, err),
+        "plan" => broker_reconcile::run_policy_plan(args, env, input, out, err),
+        "apply" => broker_reconcile::run_policy_apply(args, env, input, out, err),
         other => {
             let _ = writeln!(
                 err,
