@@ -6,6 +6,11 @@ All notable changes to envs 1.0 and later are recorded here. The format follows
 
 ## Unreleased
 
+## [1.4.0] - 2026-12-22
+
+- **Non-Destructive Legacy Policy Adoption (`envs-cli`)**: Added `envs broker policy adopt --file <manifest> (--policy-id <uuid> --binding-id <id> [--set <set>] | --adopt <binding_id>[:<set>]=<policy_uuid>...) [--dry-run] [--json]` (`broker-v1.2`) to attach `binding_id` and `policy_key` to pre-manifest `v1` broker policies in place while preserving `policy_id`, `reader_fingerprint`, `policy_version`, and catalog audit continuity.
+- **Owner Batch Approvals & Broker Governance Telemetry (`envs-cli`)**: Added offline signed Owner approval bundles (`envs broker policy plan --out-approval-request`, `envs broker approval <sign|verify>`, `envs broker policy apply --approval-bundle` with `File::lock()` atomic consumption journal and tamper/expiry/replay guards), filtered `envs broker audit` (`--repo-id`, `--policy-id`, `--policy-version`, `--run-id`, `--result adopted`, `--since`, `--limit`), unused-policy reporting (`envs broker usage`), and secret version currency audit (`envs broker rotation-status`).
+
 ## [1.3.0] - 2026-12-22
 
 - **Declarative Broker Policy Reconcile & 3-Way Doctor (`envs-cli`)**: Added `envs broker policy plan --file <manifest>` (strictly read-only JSON & zero-dependency TOML manifests, deterministic `plan_hash`), `envs broker policy apply --file <manifest> [--plan-hash <sha256:...>]` (ordered commit pipeline with idempotency journal, post-`prepare` lookup recovery, strict fail-closed uncertain halts `broker_prepare_uncertain`/`broker_commit_uncertain`/`broker_revoke_uncertain` with zero auto-revoke, `409 idempotency_conflict` journal retention, CAS `expected_policy_version`, colon-free `binding_id`/`set_name`, and selective Reader compensation), and `envs broker doctor [--file <manifest>] [--fix-orphans]` (1:1 `items[]` parity with top-level `undeclared_orphans[]` isolation and fail-closed Hub sync verification).
